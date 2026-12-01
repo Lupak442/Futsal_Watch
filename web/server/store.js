@@ -76,11 +76,13 @@ class RoomStore {
           const r = d.data();
           return {
             code: r.code,
+            hostName: r.players?.[0]?.name || '방장',
             createdAt: r.createdAt,
             updatedAt: r.updatedAt,
             playerCount: r.players?.length || 0,
             teamCount: r.teams?.length || 0,
             elapsedTimeSeconds: r.elapsedTimeSeconds || 0,
+            isMatchFinished: Boolean(r.isMatchFinished),
           };
         });
       } catch (err) {
@@ -92,11 +94,13 @@ class RoomStore {
       .slice(0, limit)
       .map((r) => ({
         code: r.code,
+        hostName: r.players?.[0]?.name || '방장',
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
         playerCount: r.players?.length || 0,
         teamCount: r.teams?.length || 0,
         elapsedTimeSeconds: r.elapsedTimeSeconds || 0,
+        isMatchFinished: Boolean(r.isMatchFinished),
       }));
   }
 }

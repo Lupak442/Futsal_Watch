@@ -28,44 +28,32 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.material.*
-import com.google.android.gms.wearable.*
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.*
 
-class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListener {
+class MainActivity : ComponentActivity() {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val webClient = DirectWebClient("https://futsal-watch.onrender.com")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var pollJob: Job? = null
 
+    private var recentRooms by mutableStateOf<List<RoomSummaryDto>>(emptyList())
+    private var isLoadingRooms by mutableStateOf(false)
+    private var roomLoadError by mutableStateOf<String?>(null)
+
+    private var activeRoomCode by mutableStateOf<String?>(null)
     private var elapsedTimeSeconds by mutableIntStateOf(0)
     private var gameDurationMinutes by mutableIntStateOf(15)
+    private var currentQuarter by mutableIntStateOf(1)
     private var isTimerRunning by mutableStateOf(false)
     private var matchEndedBanner by mutableStateOf(false)
     private var hasVibratedForEnd by mutableStateOf(false)
     private var lastHandledSyncRequestId by mutableIntStateOf(0)
 
     private var myPlayerId by mutableStateOf("p_0")
-    private var myPlayerName by mutableStateOf("손흥민")
-    private var roomCode by mutableStateOf("")
+    private var myPlayerName by mutableStateOf("방장")
 
-    private var teams by mutableStateOf<List<Team>>(
-        listOf(
-            Team("team_0", "A팀 (그린)", "#10B981"),
-            Team("team_1", "B팀 (블루)", "#3B82F6")
-        )
-    )
-    private var players by mutableStateOf<List<Player>>(
-        listOf(
-            Player("p_0", "손흥민", "team_0"),
-            Player("p_1", "이강인", "team_0"),
-            Player("p_2", "김민재", "team_1"),
-            Player("p_3", "황희찬", "team_1")
-        )
-    )
+    private var teams by mutableStateOf<List<Team>>(emptyList())
+    private var players by mutableStateOf<List<Player>>(emptyList())
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -79,21 +67,28 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Wearable.getMessageClient(this).addListener(this)
+        refreshRecentRooms()
 
         setContent {
             val tracking by MatchTrackingRepository.snapshot.collectAsState()
-            WearAppUI(
+            WearStandaloneAppUI(
+                recentRooms = recentRooms,
+                isLoadingRooms = isLoadingRooms,
+                roomLoadError = roomLoadError,
+                activeRoomCode = activeRoomCode,
                 elapsedSeconds = elapsedTimeSeconds,
                 gameDurationMinutes = gameDurationMinutes,
+                currentQuarter = currentQuarter,
                 isRunning = isTimerRunning,
                 matchEndedBanner = matchEndedBanner,
                 distanceMeters = tracking.distanceMeters,
                 currentHeartRate = tracking.currentHeartRate,
                 myPlayerName = myPlayerName,
-                roomCode = roomCode,
                 teams = teams,
                 players = players,
+                onRefreshRooms = { refreshRecentRooms() },
+                onSelectRoom = { code -> connectToRoom(code) },
+                onLeaveRoom = { disconnectRoom() },
                 onToggleTimer = { toggleTimerFromWatch() },
                 onSendEvent = { playerId, eventType, assistPlayerId ->
                     when (eventType) {
@@ -101,21 +96,111 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
                         "POST" -> vibratePattern(longArrayOf(0, 120))
                         else -> vibratePattern(longArrayOf(0, 45))
                     }
-                    sendEventToPhone(playerId, eventType, assistPlayerId)
+                    activeRoomCode?.let { code ->
+                        scope.launch { webClient.sendEvent(code, playerId, eventType, assistPlayerId) }
+                    }
                 },
                 onUndoEvent = {
                     vibratePattern(longArrayOf(0, 45))
-                    sendSimpleMessage(MessageType.UNDO_EVENT, "")
+                    activeRoomCode?.let { code ->
+                        scope.launch { webClient.sendUndo(code) }
+                    }
                 },
                 onSyncNow = {
                     vibratePattern(longArrayOf(0, 45))
-                    flushTrackingBatchToPhone()
+                    flushTrackingBatchToWeb()
                 }
             )
         }
     }
 
+    private fun refreshRecentRooms() {
+        isLoadingRooms = true
+        roomLoadError = null
+        scope.launch {
+            val res = webClient.fetchRecentRooms()
+            res.onSuccess { list ->
+                recentRooms = list
+                isLoadingRooms = false
+            }.onFailure { err ->
+                roomLoadError = "서버 깨우는 중... 다시 눌러주세요 (${err.message})"
+                isLoadingRooms = false
+            }
+        }
+    }
+
+    private fun connectToRoom(code: String) {
+        vibratePattern(longArrayOf(0, 50))
+        activeRoomCode = code.uppercase()
+        lastHandledSyncRequestId = 0
+        hasVibratedForEnd = false
+        matchEndedBanner = false
+
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            while (isActive && activeRoomCode != null) {
+                val res = webClient.fetchRoom(activeRoomCode!!)
+                res.onSuccess { remote ->
+                    applyRemoteRoom(remote)
+                }
+                delay(2500L)
+            }
+        }
+    }
+
+    private fun disconnectRoom() {
+        pollJob?.cancel()
+        pollJob = null
+        activeRoomCode = null
+        refreshRecentRooms()
+    }
+
+    private fun applyRemoteRoom(remote: RemoteRoomDto) {
+        val prevSeconds = elapsedTimeSeconds
+        elapsedTimeSeconds = remote.elapsedTimeSeconds
+        gameDurationMinutes = remote.settings.gameDurationMinutes
+        currentQuarter = remote.settings.currentQuarter
+
+        // Quarter/match reset
+        if (prevSeconds > 0 && remote.elapsedTimeSeconds == 0 && !remote.isTimerRunning) {
+            hasVibratedForEnd = false
+            matchEndedBanner = false
+        }
+
+        // Host requested on-demand sync OR quarter/match finished -> batch flush GPS & HR!
+        if (remote.syncRequestId > lastHandledSyncRequestId) {
+            lastHandledSyncRequestId = remote.syncRequestId
+            flushTrackingBatchToWeb()
+        }
+
+        // Golden-ball extra time notification (keep tracking!)
+        val targetSec = gameDurationMinutes * 60
+        if (targetSec > 0 && elapsedTimeSeconds >= targetSec && !hasVibratedForEnd) {
+            hasVibratedForEnd = true
+            matchEndedBanner = true
+            vibratePattern(longArrayOf(0, 400, 200, 400, 200, 700))
+        }
+
+        val wasRunning = isTimerRunning
+        isTimerRunning = remote.isTimerRunning
+        if (!wasRunning && isTimerRunning) {
+            startTrackingWithPermissionCheck()
+        } else if (wasRunning && !isTimerRunning) {
+            MatchTrackingService.stop(this)
+            flushTrackingBatchToWeb()
+        }
+
+        if (remote.teams.isNotEmpty()) teams = remote.teams
+        if (remote.players.isNotEmpty()) {
+            players = remote.players
+            val host = players.first()
+            myPlayerId = host.id
+            myPlayerName = host.name
+        }
+    }
+
     private fun toggleTimerFromWatch() {
+        val code = activeRoomCode ?: return
         vibratePattern(longArrayOf(0, 50))
         val nextRunning = !isTimerRunning
         isTimerRunning = nextRunning
@@ -124,11 +209,21 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
             hasVibratedForEnd = false
             startTrackingWithPermissionCheck()
         } else {
-            // Match paused -> stop service & flush recorded GPS/HR/distance in one batch!
             MatchTrackingService.stop(this)
-            flushTrackingBatchToPhone()
+            flushTrackingBatchToWeb()
         }
-        sendSimpleMessage(MessageType.TIMER_TOGGLE, if (nextRunning) "START" else "PAUSE")
+        scope.launch {
+            webClient.sendTimer(code, if (nextRunning) "START" else "PAUSE")
+        }
+    }
+
+    private fun flushTrackingBatchToWeb() {
+        val code = activeRoomCode ?: return
+        val snap = MatchTrackingRepository.snapshot.value
+        val pts = MatchTrackingRepository.getPointsSnapshot()
+        scope.launch {
+            webClient.sendTelemetry(code, myPlayerId, snap, pts)
+        }
     }
 
     private fun startTrackingWithPermissionCheck() {
@@ -141,9 +236,7 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
             needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
             needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
-        if (!bodyOk) {
-            needed.add(Manifest.permission.BODY_SENSORS)
-        }
+        if (!bodyOk) needed.add(Manifest.permission.BODY_SENSORS)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val notifOk = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (!notifOk) needed.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -154,10 +247,6 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         } else {
             requestPermissionLauncher.launch(needed.toTypedArray())
         }
-    }
-
-    private fun vibrateMatchEnded() {
-        vibratePattern(longArrayOf(0, 400, 200, 400, 200, 700))
     }
 
     private fun vibratePattern(timings: LongArray) {
@@ -180,138 +269,122 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         }
     }
 
-    private fun sendSimpleMessage(type: MessageType, payloadText: String) {
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val nodes = Wearable.getNodeClient(this@MainActivity).connectedNodes.await()
-                val msg = WearableMessage(type = type, payloadJson = payloadText)
-                val payload = json.encodeToString(msg).toByteArray(Charsets.UTF_8)
-                for (node in nodes) {
-                    Wearable.getMessageClient(this@MainActivity).sendMessage(node.id, "/futsal_sync", payload).await()
-                }
-            } catch (e: Exception) {
-                Log.e("WearWatch", "Send error ($type)", e)
-            }
-        }
-    }
-
-    private fun sendEventToPhone(playerId: String, eventType: String, assistPlayerId: String? = null) {
-        val payload = if (!assistPlayerId.isNullOrBlank()) "$playerId:$eventType:$assistPlayerId" else "$playerId:$eventType"
-        sendSimpleMessage(MessageType.RECORD_EVENT, payload)
-    }
-
-    /**
-     * Flushes distance, avg/max HR, and GPS route in a single batch (on match end, pause, host request, or manual tap).
-     */
-    private fun flushTrackingBatchToPhone() {
-        val snap = MatchTrackingRepository.snapshot.value
-        val telemetry = WatchTelemetry(
-            playerId = myPlayerId,
-            distanceMeters = snap.distanceMeters,
-            currentHeartRate = snap.currentHeartRate,
-            avgHeartRate = snap.avgHeartRate,
-            maxHeartRate = snap.maxHeartRate,
-            maxSpeedMps = snap.maxSpeedMps
-        )
-        sendSimpleMessage(MessageType.UPDATE_TELEMETRY, json.encodeToString(telemetry))
-
-        val points = MatchTrackingRepository.getPointsSnapshot()
-        if (points.isNotEmpty()) {
-            val pointsJson = json.encodeToString(points)
-            sendSimpleMessage(MessageType.UPDATE_GPS_PATH, "$myPlayerId|$pointsJson")
-        }
-    }
-
-    override fun onMessageReceived(event: MessageEvent) {
-        val dataStr = String(event.data, Charsets.UTF_8)
-        try {
-            val msg = json.decodeFromString<WearableMessage>(dataStr)
-            when (msg.type) {
-                MessageType.REQUEST_SYNC -> {
-                    flushTrackingBatchToPhone()
-                }
-                MessageType.SYNC_STATE -> {
-                    val state = json.decodeFromString<MatchState>(msg.payloadJson)
-                    val prevSeconds = elapsedTimeSeconds
-                    elapsedTimeSeconds = state.elapsedTimeSeconds
-                    gameDurationMinutes = state.settings.gameDurationMinutes
-                    roomCode = state.roomCode
-
-                    // Host requested on-demand sync from web/phone
-                    if (state.syncRequestId > lastHandledSyncRequestId) {
-                        lastHandledSyncRequestId = state.syncRequestId
-                        flushTrackingBatchToPhone()
-                    }
-
-                    // Match reset
-                    if (prevSeconds > 0 && state.elapsedTimeSeconds == 0 && !state.isTimerRunning) {
-                        MatchTrackingRepository.reset()
-                        hasVibratedForEnd = false
-                        matchEndedBanner = false
-                    }
-
-                    // Match duration reached -> strong vibration alert, keep tracking in golden-ball extra time!
-                    val targetSec = gameDurationMinutes * 60
-                    if (targetSec > 0 && elapsedTimeSeconds >= targetSec && !hasVibratedForEnd) {
-                        hasVibratedForEnd = true
-                        matchEndedBanner = true
-                        vibrateMatchEnded()
-                    }
-
-                    val wasRunning = isTimerRunning
-                    isTimerRunning = state.isTimerRunning
-                    if (!wasRunning && isTimerRunning) {
-                        startTrackingWithPermissionCheck()
-                    } else if (wasRunning && !isTimerRunning) {
-                        MatchTrackingService.stop(this)
-                        flushTrackingBatchToPhone()
-                    }
-
-                    if (state.teams.isNotEmpty()) teams = state.teams
-                    if (state.players.isNotEmpty()) {
-                        players = state.players
-                        val wearer = players.find { it.id == state.watchWearerPlayerId } ?: players.first()
-                        myPlayerId = wearer.id
-                        myPlayerName = wearer.name
-                    }
-                }
-                else -> {}
-            }
-        } catch (e: Exception) {
-            Log.e("WearWatch", "Error parsing sync state", e)
-        }
-    }
-
     override fun onDestroy() {
         super.onDestroy()
-        Wearable.getMessageClient(this).removeListener(this)
-        // Note: Do NOT stop MatchTrackingService in onDestroy so tracking survives screen-off/background!
+        pollJob?.cancel()
+        scope.cancel()
+        // MatchTrackingService stays alive in foreground if match is running!
     }
 }
 
 @Composable
-fun WearAppUI(
+fun WearStandaloneAppUI(
+    recentRooms: List<RoomSummaryDto>,
+    isLoadingRooms: Boolean,
+    roomLoadError: String?,
+    activeRoomCode: String?,
     elapsedSeconds: Int,
     gameDurationMinutes: Int,
+    currentQuarter: Int,
     isRunning: Boolean,
     matchEndedBanner: Boolean,
     distanceMeters: Double,
     currentHeartRate: Int,
     myPlayerName: String,
-    roomCode: String,
     teams: List<Team>,
     players: List<Player>,
+    onRefreshRooms: () -> Unit,
+    onSelectRoom: (String) -> Unit,
+    onLeaveRoom: () -> Unit,
     onToggleTimer: () -> Unit,
     onSendEvent: (String, String, String?) -> Unit,
     onUndoEvent: () -> Unit,
     onSyncNow: () -> Unit
 ) {
+    // STEP 0: No room selected yet -> 1-Tap Recent Room Picker!
+    if (activeRoomCode == null) {
+        Scaffold {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                ScalingLazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item {
+                        Text(
+                            text = "⚽ 경기 방 선택",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF10B981)
+                        )
+                    }
+                    item {
+                        CompactChip(
+                            onClick = onRefreshRooms,
+                            colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF1E293B)),
+                            label = {
+                                Text(
+                                    text = if (isLoadingRooms) "불러오는 중..." else "🔄 방 목록 새로고침",
+                                    fontSize = 9.sp,
+                                    color = Color(0xFF38BDF8),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        )
+                    }
+                    if (!roomLoadError.isNullOrBlank()) {
+                        item {
+                            Text(
+                                text = roomLoadError,
+                                fontSize = 9.sp,
+                                color = Color(0xFFF59E0B)
+                            )
+                        }
+                    } else if (!isLoadingRooms && recentRooms.isEmpty()) {
+                        item {
+                            Text(
+                                text = "웹에서 방을 먼저 만들어주세요!",
+                                fontSize = 10.sp,
+                                color = Color.Gray
+                            )
+                        }
+                    }
+                    items(recentRooms.size) { idx ->
+                        val r = recentRooms[idx]
+                        Chip(
+                            onClick = { onSelectRoom(r.code) },
+                            colors = ChipDefaults.chipColors(
+                                backgroundColor = if (r.isMatchFinished) Color(0xFF334155) else Color(0xFF065F46)
+                            ),
+                            label = {
+                                Text(
+                                    text = "#${r.code} · ${r.hostName} (${r.playerCount}명)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // CONNECTED TO ROOM -> Steps 1..4
     val min = elapsedSeconds / 60
     val sec = elapsedSeconds % 60
     val timeStr = "%02d:%02d".format(min, sec)
     val distKm = "%.2fkm".format(distanceMeters / 1000.0)
 
-    // 1 = Home & Team Select, 2 = Full-Screen Player Select, 3 = Full-Screen 2x2 G/A/T/P, 4 = Linked Assist Select
     var step by remember { mutableIntStateOf(1) }
     var selectedTeam by remember { mutableStateOf<Team?>(null) }
     var selectedPlayer by remember { mutableStateOf<Player?>(null) }
@@ -333,20 +406,19 @@ fun WearAppUI(
         ) {
             when (step) {
                 1 -> {
-                    // --- STEP 1: HEADER + CONTROLS + TEAM SELECTION ---
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = 14.dp, bottom = 10.dp, start = 12.dp, end = 12.dp)
+                            .padding(top = 12.dp, bottom = 10.dp, start = 12.dp, end = 12.dp)
                     ) {
                         Text(
-                            text = if (matchEndedBanner) "🔔 종료! $timeStr" else timeStr,
-                            fontSize = 18.sp,
+                            text = if (matchEndedBanner) "🔥 $timeStr" else "${currentQuarter}Q $timeStr",
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Black,
                             fontFamily = FontFamily.Monospace,
                             color = when {
-                                matchEndedBanner -> Color(0xFFF43F5E)
+                                matchEndedBanner -> Color(0xFFF59E0B)
                                 isRunning -> Color(0xFF34D399)
                                 else -> Color.White
                             }
@@ -362,11 +434,7 @@ fun WearAppUI(
                                 color = Color(0xFFFB7185),
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = if (roomCode.isNotEmpty()) "#$roomCode" else myPlayerName,
-                                fontSize = 8.sp,
-                                color = Color(0xFF38BDF8)
-                            )
+                            Text("#$activeRoomCode", fontSize = 8.sp, color = Color(0xFF38BDF8))
                         }
 
                         Spacer(modifier = Modifier.height(2.dp))
@@ -382,7 +450,7 @@ fun WearAppUI(
                                 ),
                                 label = {
                                     Text(
-                                        text = if (isRunning) "⏸ 정지" else "▶ 시작",
+                                        text = if (isRunning) "⏸" else "▶ 시작",
                                         fontSize = 8.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.Black
@@ -395,15 +463,20 @@ fun WearAppUI(
                                     toastMsg = "↩ 취소됨"
                                 },
                                 colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF334155)),
-                                label = { Text("↩ 취소", fontSize = 8.sp, color = Color.White) }
+                                label = { Text("↩", fontSize = 8.sp, color = Color.White) }
                             )
                             CompactChip(
                                 onClick = {
                                     onSyncNow()
-                                    toastMsg = "📡 전송됨"
+                                    toastMsg = "📡 웹 전송!"
                                 },
                                 colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF1E293B)),
                                 label = { Text("🔄", fontSize = 8.sp, color = Color(0xFF38BDF8)) }
+                            )
+                            CompactChip(
+                                onClick = onLeaveRoom,
+                                colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF1E293B)),
+                                label = { Text("방", fontSize = 8.sp, color = Color.LightGray) }
                             )
                         }
 
@@ -412,11 +485,6 @@ fun WearAppUI(
                         }
 
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "팀 선택 (${gameDurationMinutes}분)",
-                            fontSize = 9.sp,
-                            color = Color(0xFF94A3B8)
-                        )
 
                         ScalingLazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -451,7 +519,6 @@ fun WearAppUI(
                 }
 
                 2 -> {
-                    // --- STEP 2: FULL-SCREEN PLAYER SELECTION (Top header hidden!) ---
                     val currentTeam = selectedTeam
                     val filtered = players.filter { it.teamId == currentTeam?.id }
                     val displayPlayers = if (filtered.isNotEmpty()) filtered else players
@@ -502,7 +569,6 @@ fun WearAppUI(
                 }
 
                 3 -> {
-                    // --- STEP 3: FULL-SCREEN 2x2 CIRCULAR G / A / T / P ---
                     val p = selectedPlayer
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -529,68 +595,41 @@ fun WearAppUI(
 
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        // Row 1: G (Goal -> goes to Step 4 Assist Picker!) & A (Assist)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CircleStatButton(
-                                letter = "G",
-                                subLabel = "골",
-                                bgColor = Color(0xFF10B981)
-                            ) {
-                                if (p != null) {
-                                    step = 4
-                                }
+                            CircleStatButton(letter = "G", subLabel = "골", bgColor = Color(0xFF10B981)) {
+                                if (p != null) step = 4
                             }
-                            CircleStatButton(
-                                letter = "A",
-                                subLabel = "어시",
-                                bgColor = Color(0xFF3B82F6)
-                            ) {
+                            CircleStatButton(letter = "A", subLabel = "어시", bgColor = Color(0xFF3B82F6)) {
                                 if (p != null) {
                                     onSendEvent(p.id, "ASSIST", null)
                                     toastMsg = "🅰️ ${p.name} A!"
                                 }
-                                step = 1
-                                selectedTeam = null
-                                selectedPlayer = null
+                                step = 1; selectedTeam = null; selectedPlayer = null
                             }
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Row 2: T (Turnover/Mistake) & P (Post/골대)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CircleStatButton(
-                                letter = "T",
-                                subLabel = "실수",
-                                bgColor = Color(0xFFEF4444)
-                            ) {
+                            CircleStatButton(letter = "T", subLabel = "실수", bgColor = Color(0xFFEF4444)) {
                                 if (p != null) {
                                     onSendEvent(p.id, "MISTAKE", null)
                                     toastMsg = "⚠️ ${p.name} T!"
                                 }
-                                step = 1
-                                selectedTeam = null
-                                selectedPlayer = null
+                                step = 1; selectedTeam = null; selectedPlayer = null
                             }
-                            CircleStatButton(
-                                letter = "P",
-                                subLabel = "골대",
-                                bgColor = Color(0xFFF59E0B)
-                            ) {
+                            CircleStatButton(letter = "P", subLabel = "골대", bgColor = Color(0xFFF59E0B)) {
                                 if (p != null) {
                                     onSendEvent(p.id, "POST", null)
                                     toastMsg = "🥅 ${p.name} P!"
                                 }
-                                step = 1
-                                selectedTeam = null
-                                selectedPlayer = null
+                                step = 1; selectedTeam = null; selectedPlayer = null
                             }
                         }
                     }
                 }
 
                 4 -> {
-                    // --- STEP 4: FULL-SCREEN LINKED ASSIST PICKER FOR GOAL ---
                     val scorer = selectedPlayer
                     val teammates = players.filter { it.teamId == scorer?.teamId && it.id != scorer?.id }
 
@@ -604,7 +643,14 @@ fun WearAppUI(
                             CompactChip(
                                 onClick = { step = 3 },
                                 colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF475569)),
-                                label = { Text("◀ ${scorer?.name ?: "골"} 어시 누구?", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+                                label = {
+                                    Text(
+                                        text = "◀ ${scorer?.name ?: "골"} 어시 누구?",
+                                        fontSize = 9.sp,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             )
                         }
                         item {
@@ -614,12 +660,17 @@ fun WearAppUI(
                                         onSendEvent(scorer.id, "GOAL", null)
                                         toastMsg = "⚽ ${scorer.name} 단독골!"
                                     }
-                                    step = 1
-                                    selectedTeam = null
-                                    selectedPlayer = null
+                                    step = 1; selectedTeam = null; selectedPlayer = null
                                 },
                                 colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF10B981)),
-                                label = { Text("어시 없음 (단독골)", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color.Black) },
+                                label = {
+                                    Text(
+                                        text = "어시 없음 (단독골)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.Black
+                                    )
+                                },
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                             )
                         }
@@ -631,12 +682,17 @@ fun WearAppUI(
                                         onSendEvent(scorer.id, "GOAL", mate.id)
                                         toastMsg = "⚽${scorer.name} (🅰️${mate.name})"
                                     }
-                                    step = 1
-                                    selectedTeam = null
-                                    selectedPlayer = null
+                                    step = 1; selectedTeam = null; selectedPlayer = null
                                 },
                                 colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF1E293B)),
-                                label = { Text("🅰️ ${mate.name}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) },
+                                label = {
+                                    Text(
+                                        text = "🅰️ ${mate.name}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                },
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                             )
                         }

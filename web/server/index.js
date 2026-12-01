@@ -226,6 +226,7 @@ app.post('/api/rooms/:code/timer', async (req, res) => {
   if (action === 'START' || (action === 'TOGGLE' && !room.isTimerRunning)) {
     room.isTimerRunning = true;
     room.timerStartedAt = Date.now();
+    if (!room.matchStartedAt) room.matchStartedAt = Date.now();
     room.matchEndedAlerted = false;
   } else if (action === 'PAUSE' || (action === 'TOGGLE' && room.isTimerRunning)) {
     room.isTimerRunning = false;
@@ -233,6 +234,8 @@ app.post('/api/rooms/:code/timer', async (req, res) => {
   } else if (action === 'RESET') {
     room.isTimerRunning = false;
     room.timerStartedAt = null;
+    room.matchStartedAt = null;
+    room.matchEndedAt = null;
     room.elapsedTimeSeconds = 0;
     room.matchEndedAlerted = false;
     room.eventLogs = [];
@@ -303,6 +306,7 @@ app.post('/api/rooms/:code/finish', async (req, res) => {
   room.isTimerRunning = false;
   room.timerStartedAt = null;
   room.isMatchFinished = true;
+  room.matchEndedAt = Date.now();
   room.syncRequestId = (room.syncRequestId || 0) + 1;
   await broadcastRoom(room);
   res.json(room);
@@ -532,7 +536,10 @@ app.post('/api/rooms/:code/upload-gpx', upload.single('file'), async (req, res) 
 
   try {
     const xmlText = req.file.buffer.toString('utf-8');
-    const parsed = parseWorkoutXml(xmlText);
+    const timeWindow = room.matchStartedAt
+      ? { startMs: room.matchStartedAt, endMs: room.matchEndedAt || Date.now() }
+      : null;
+    const parsed = parseWorkoutXml(xmlText, timeWindow);
 
     player.distanceMeters = parsed.totalDistanceMeters;
     if (parsed.avgHeartRate > 0) player.avgHeartRate = parsed.avgHeartRate;

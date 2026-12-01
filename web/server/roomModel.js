@@ -64,6 +64,8 @@ export function createInitialRoom({
     elapsedTimeSeconds: 0,
     isTimerRunning: false,
     timerStartedAt: null,
+    matchStartedAt: null,
+    matchEndedAt: null,
     matchEndedAlerted: false,
     isMatchFinished: false,
     quarterHistory: [],

@@ -127,8 +127,9 @@ export const WatchSyncPanel: React.FC<WatchSyncPanelProps> = ({
           </span>
         </div>
         <p className="text-xs text-slate-400 leading-relaxed">
-          안드로이드 Futsal Watch 앱에서 아래 <b className="text-white">방 코드</b>를 입력하면 워치의
-          뛴 거리·심박수·GPS 히트맵과 방장의 경기 시작/골/어시 기록이 이 웹 화면으로 실시간 전송됩니다.
+          <b className="text-emerald-400">핸드폰 앱 설치 불필요!</b> 갤럭시 워치에서 Futsal Watch 앱을
+          켜면 <b className="text-white">최근 방 목록(#{room.code})</b>이 바로 뜨며, 1탭 선택으로
+          워치가 웹 서버와 직접 통신합니다.
         </p>
         <div className="flex items-center justify-between rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5">
           <div>

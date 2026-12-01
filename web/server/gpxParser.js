@@ -12,16 +12,16 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function parseWorkoutXml(xmlText) {
+export function parseWorkoutXml(xmlText, timeWindow = null) {
   const trimmed = (xmlText || '').trim();
   if (!trimmed) {
     throw new Error('빈 파일입니다.');
   }
   const isTcx = /<TrainingCenterDatabase/i.test(trimmed) || /<Trackpoint>/i.test(trimmed);
-  return isTcx ? parseTcx(trimmed) : parseGpx(trimmed);
+  return isTcx ? parseTcx(trimmed, timeWindow) : parseGpx(trimmed, timeWindow);
 }
 
-function parseGpx(xml) {
+function parseGpx(xml, timeWindow) {
   const points = [];
   const heartRates = [];
   const trkptRegex = /<trkpt\b([^>]*)>([\s\S]*?)<\/trkpt>/gi;
@@ -48,10 +48,10 @@ function parseGpx(xml) {
     points.push({ latitude, longitude, timestamp, speed: 0, hr });
   }
 
-  return finalizeParsedTrack(points, heartRates);
+  return finalizeParsedTrack(points, heartRates, timeWindow);
 }
 
-function parseTcx(xml) {
+function parseTcx(xml, timeWindow) {
   const points = [];
   const heartRates = [];
   const tpRegex = /<Trackpoint>([\s\S]*?)<\/Trackpoint>/gi;
@@ -77,20 +77,38 @@ function parseTcx(xml) {
     }
   }
 
-  return finalizeParsedTrack(points, heartRates);
+  return finalizeParsedTrack(points, heartRates, timeWindow);
 }
 
-function finalizeParsedTrack(rawPoints, heartRates) {
+function finalizeParsedTrack(rawPoints, heartRates, timeWindow) {
+  // Anti-cheat match-window filter: if the room has a recorded match start time and the workout
+  // overlaps that window, trim points recorded before match start (e.g. walking 2km to the field!).
+  let filteredPoints = rawPoints;
+  let trimmedByMatchWindow = false;
+  if (timeWindow?.startMs && rawPoints.length > 0) {
+    const padMs = 2 * 60 * 1000; // 2-minute buffer
+    const minTs = timeWindow.startMs - padMs;
+    const maxTs = (timeWindow.endMs || Date.now()) + padMs;
+    const inside = rawPoints.filter((p) => p.timestamp >= minTs && p.timestamp <= maxTs);
+    if (inside.length >= 2) {
+      filteredPoints = inside;
+      trimmedByMatchWindow = inside.length < rawPoints.length;
+    }
+  }
+
+  const effectiveHrs = trimmedByMatchWindow
+    ? filteredPoints.map((p) => p.hr).filter((h) => h > 30 && h < 240)
+    : heartRates;
+
   let totalDistanceMeters = 0;
   let maxSpeedMps = 0;
 
-  for (let i = 1; i < rawPoints.length; i++) {
-    const prev = rawPoints[i - 1];
-    const curr = rawPoints[i];
+  for (let i = 1; i < filteredPoints.length; i++) {
+    const prev = filteredPoints[i - 1];
+    const curr = filteredPoints[i];
     const dist = haversineMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude);
     const dtSec = Math.max(0.5, (curr.timestamp - prev.timestamp) / 1000);
     const speed = dist / dtSec;
-    // Filter unrealistic GPS jumps (> 13 m/s)
     if (dist > 0.2 && speed <= 13) {
       totalDistanceMeters += dist;
       curr.speed = Number(speed.toFixed(2));
@@ -98,9 +116,8 @@ function finalizeParsedTrack(rawPoints, heartRates) {
     }
   }
 
-  // Downsample to max 600 points for smooth canvas heatmap rendering & Firestore size limit
-  const step = Math.max(1, Math.ceil(rawPoints.length / 600));
-  const sampledPoints = rawPoints
+  const step = Math.max(1, Math.ceil(filteredPoints.length / 600));
+  const sampledPoints = filteredPoints
     .filter((_, idx) => idx % step === 0)
     .map(({ latitude, longitude, timestamp, speed }) => ({
       latitude,
@@ -109,10 +126,10 @@ function finalizeParsedTrack(rawPoints, heartRates) {
       speed,
     }));
 
-  const avgHeartRate = heartRates.length
-    ? Math.round(heartRates.reduce((acc, v) => acc + v, 0) / heartRates.length)
+  const avgHeartRate = effectiveHrs.length
+    ? Math.round(effectiveHrs.reduce((acc, v) => acc + v, 0) / effectiveHrs.length)
     : 0;
-  const maxHeartRate = heartRates.length ? Math.max(...heartRates) : 0;
+  const maxHeartRate = effectiveHrs.length ? Math.max(...effectiveHrs) : 0;
 
   return {
     points: sampledPoints,
@@ -120,6 +137,7 @@ function finalizeParsedTrack(rawPoints, heartRates) {
     avgHeartRate,
     maxHeartRate,
     maxSpeedMps: Number(maxSpeedMps.toFixed(2)),
-    rawPointCount: rawPoints.length,
+    rawPointCount: filteredPoints.length,
+    trimmedByMatchWindow,
   };
 }
