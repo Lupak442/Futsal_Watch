@@ -4,16 +4,20 @@ import { Check, Copy, Upload, Watch, Smartphone, Activity } from 'lucide-react';
 
 interface WatchSyncPanelProps {
   room: MatchRoom;
+  myPlayerId?: string | null;
   stravaConfigured: boolean;
   onRefresh: () => void;
 }
 
 export const WatchSyncPanel: React.FC<WatchSyncPanelProps> = ({
   room,
+  myPlayerId,
   stravaConfigured,
   onRefresh,
 }) => {
-  const [selectedPlayerId, setSelectedPlayerId] = useState<string>(room.players[0]?.id || '');
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string>(
+    myPlayerId || room.players[0]?.id || ''
+  );
   const [uploading, setUploading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);

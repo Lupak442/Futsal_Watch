@@ -41,6 +41,26 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [stravaConfigured, setStravaConfigured] = useState(false);
 
+  // Remember which player card belongs to this browser in this room
+  const storageKey = `futsal_my_player_${roomCode.toUpperCase()}`;
+  const [myPlayerId, setMyPlayerId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  });
+
+  const saveMyPlayerId = (id: string | null) => {
+    setMyPlayerId(id);
+    try {
+      if (id) localStorage.setItem(storageKey, id);
+      else localStorage.removeItem(storageKey);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   // Inline player rename state
   const [renamingPlayerId, setRenamingPlayerId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -119,7 +139,8 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
     });
     const data = await res.json();
     if (res.ok) {
-      flashBanner(`✅ '${data.player.name}'님이 경기 명단에 자동 등록되었습니다!`);
+      saveMyPlayerId(data.player.id);
+      flashBanner(`✅ '${data.player.name}'님이 내 카드로 등록되었습니다!`);
       setJoinName('');
     }
   };
@@ -276,26 +297,59 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
           />
         )}
 
-        {/* Quick Name Join Bar */}
-        <form
-          onSubmit={handleJoin}
-          className="rounded-2xl bg-slate-900/90 border border-slate-800 p-3 flex items-center gap-2"
-        >
-          <UserPlus className="w-4 h-4 text-sky-400 shrink-0 ml-1" />
-          <input
-            type="text"
-            value={joinName}
-            onChange={(e) => setJoinName(e.target.value)}
-            placeholder="내 이름 입력하면 명단에 자동 등록!"
-            className="flex-1 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            className="rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs px-3 py-1.5 shrink-0"
-          >
-            참가
-          </button>
-        </form>
+        {/* Quick Name Join Bar OR Current Participant Identity Card */}
+        {(() => {
+          const myPlayer = room.players.find((p) => p.id === myPlayerId);
+          if (myPlayer) {
+            return (
+              <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <div className="text-xs text-emerald-200 font-bold truncate">
+                  🙋 내 카드: <span className="text-white font-black">{myPlayer.name}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => {
+                      setRenamingPlayerId(myPlayer.id);
+                      setRenameDraft(myPlayer.name);
+                      setActiveTab('match');
+                    }}
+                    className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-200"
+                  >
+                    이름 수정
+                  </button>
+                  <button
+                    onClick={() => saveMyPlayerId(null)}
+                    className="rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] text-slate-400"
+                    title="다른 사람으로 전환"
+                  >
+                    전환
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          return (
+            <form
+              onSubmit={handleJoin}
+              className="rounded-2xl bg-slate-900/90 border border-slate-800 p-3 flex items-center gap-2"
+            >
+              <UserPlus className="w-4 h-4 text-sky-400 shrink-0 ml-1" />
+              <input
+                type="text"
+                value={joinName}
+                onChange={(e) => setJoinName(e.target.value)}
+                placeholder="내 이름 입력 (1번만 등록하면 내 카드로 고정!)"
+                className="flex-1 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs px-3 py-1.5 shrink-0"
+              >
+                참가
+              </button>
+            </form>
+          );
+        })()}
 
         {/* Live Match Timer + Quarter / Match End + Scoreboard */}
         <section className="rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-800 p-4 space-y-3.5 shadow-xl">
@@ -468,10 +522,16 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                     </span>
                   </div>
                   <div className="space-y-2">
-                    {members.map((player) => (
+                    {members.map((player) => {
+                      const isMe = player.id === myPlayerId;
+                      return (
                       <div
                         key={player.id}
-                        className="flex items-center justify-between rounded-xl bg-slate-950/90 border border-slate-800/80 px-3 py-2 gap-2"
+                        className={`flex items-center justify-between rounded-xl px-3 py-2 gap-2 border ${
+                          isMe
+                            ? 'bg-emerald-950/50 border-emerald-500/60'
+                            : 'bg-slate-950/90 border-slate-800/80'
+                        }`}
                       >
                         <div className="min-w-0 flex-1">
                           {renamingPlayerId === player.id ? (
@@ -501,6 +561,11 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                             </div>
                           ) : (
                             <div className="flex items-center gap-1.5">
+                              {isMe && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 font-black shrink-0">
+                                  🙋 나
+                                </span>
+                              )}
                               <span className="text-sm font-bold text-white truncate">
                                 {player.name}
                               </span>
@@ -570,7 +635,8 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -731,6 +797,7 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
         {activeTab === 'watch' && (
           <WatchSyncPanel
             room={room}
+            myPlayerId={myPlayerId}
             stravaConfigured={stravaConfigured}
             onRefresh={fetchRoom}
           />
