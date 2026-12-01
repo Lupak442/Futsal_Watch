@@ -1,5 +1,6 @@
 package com.example.futsalwatch.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,12 +10,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,6 +27,7 @@ import com.example.futsalwatch.data.model.MatchState
 @Composable
 fun SettingsScreen(
     state: MatchState,
+    onCreateWebRoom: (String, String, Int, Int, Int, Boolean) -> Unit,
     onConnectWebRoom: (String, String) -> Unit,
     onDisconnectWebRoom: () -> Unit,
     onUpdateSettings: (Int, Int, Int, Boolean) -> Unit,
@@ -32,7 +36,9 @@ fun SettingsScreen(
     onProceedToTeamAssignment: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var serverUrl by remember(state.serverBaseUrl) { mutableStateOf(state.serverBaseUrl) }
+    var hostNameInput by remember { mutableStateOf("") }
     var roomCodeInput by remember(state.roomCode) { mutableStateOf(state.roomCode) }
     var newPlayerName by remember { mutableStateOf("") }
     var totalPlayers by remember(state.settings.totalPlayers) { mutableIntStateOf(state.settings.totalPlayers) }
@@ -102,6 +108,60 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+
+                    if (!state.isWebConnected) {
+                        OutlinedTextField(
+                            value = hostNameInput,
+                            onValueChange = { hostNameInput = it },
+                            label = { Text("방장 이름 (새 방 만들 때)") },
+                            placeholder = { Text("예: 홍길동 (미입력 시 '방장')") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                onCreateWebRoom(
+                                    serverUrl,
+                                    hostNameInput,
+                                    state.players.size.coerceAtLeast(4),
+                                    teamCount,
+                                    gameDurationMinutes,
+                                    isRandom
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                        ) {
+                            Text("🚀 앱에서 새 웹 방 바로 만들기", fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else {
+                        val inviteUrl = "${state.serverBaseUrl.trimEnd('/')}/room/${state.roomCode}"
+                        Button(
+                            onClick = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "⚽ 풋살 경기 방 초대!\n링크로 들어와서 이름만 입력하면 자동 참가됩니다:\n$inviteUrl"
+                                    )
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "초대 링크 공유"))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "Share")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("📤 카톡 초대 링크 공유 (${state.roomCode})", fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -109,7 +169,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = roomCodeInput,
                             onValueChange = { roomCodeInput = it.uppercase().take(6) },
-                            label = { Text("방 코드 (4자리)") },
+                            label = { Text("또는 기존 방 코드 (4자리)") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
@@ -126,9 +186,9 @@ fun SettingsScreen(
                             Button(
                                 onClick = { onConnectWebRoom(serverUrl, roomCodeInput) },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
                             ) {
-                                Text("연결")
+                                Text("코드 연결")
                             }
                         }
                     }

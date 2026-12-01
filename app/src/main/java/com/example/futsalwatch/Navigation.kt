@@ -37,6 +37,9 @@ fun MainNavigation() {
             ScreenRoute.SETTINGS -> {
                 SettingsScreen(
                     state = uiState,
+                    onCreateWebRoom = { url, hostName, total, teams, duration, isRandom ->
+                        viewModel.createAndConnectWebRoom(url, hostName, total, teams, duration, isRandom)
+                    },
                     onConnectWebRoom = { url, code -> viewModel.connectWebRoom(url, code) },
                     onDisconnectWebRoom = { viewModel.disconnectWebRoom() },
                     onUpdateSettings = { total, teams, duration, isRandom ->

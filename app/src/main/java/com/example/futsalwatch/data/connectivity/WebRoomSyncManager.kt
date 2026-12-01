@@ -48,6 +48,15 @@ private data class EventRequestDto(val playerId: String, val type: String)
 @Serializable
 private data class TimerRequestDto(val action: String)
 
+@Serializable
+private data class CreateRoomRequestDto(
+    val hostName: String,
+    val totalPlayers: Int,
+    val teamCount: Int,
+    val gameDurationMinutes: Int,
+    val isRandomAssignment: Boolean
+)
+
 /**
  * Bridges Galaxy Watch (via Android Phone) <-> Render Web Server Room API.
  * Uses standard HttpURLConnection so no extra networking library is required.
@@ -55,6 +64,45 @@ private data class TimerRequestDto(val action: String)
 class WebRoomSyncManager {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+
+    suspend fun createRoom(
+        baseUrl: String,
+        hostName: String,
+        totalPlayers: Int,
+        teamCount: Int,
+        gameDurationMinutes: Int,
+        isRandomAssignment: Boolean
+    ): Result<RemoteRoomDto> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = URL("${baseUrl.trimEnd('/')}/api/rooms")
+            val payload = json.encodeToString(
+                CreateRoomRequestDto(
+                    hostName = hostName.ifBlank { "방장" },
+                    totalPlayers = totalPlayers,
+                    teamCount = teamCount,
+                    gameDurationMinutes = gameDurationMinutes,
+                    isRandomAssignment = isRandomAssignment
+                )
+            )
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15000
+                readTimeout = 15000
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+            val code = conn.responseCode
+            val body = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                throw IllegalStateException("방 생성 실패 ($code): $err")
+            }
+            conn.disconnect()
+            json.decodeFromString<RemoteRoomDto>(body)
+        }
+    }
 
     suspend fun fetchRoom(baseUrl: String, roomCode: String): Result<RemoteRoomDto> =
         withContext(Dispatchers.IO) {

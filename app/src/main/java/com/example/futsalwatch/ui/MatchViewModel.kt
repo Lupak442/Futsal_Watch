@@ -52,6 +52,58 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Render Web Room Bridge ---
 
+    fun createAndConnectWebRoom(
+        baseUrl: String,
+        hostName: String,
+        totalPlayers: Int,
+        teamCount: Int,
+        durationMin: Int,
+        isRandom: Boolean
+    ) {
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        if (cleanUrl.isBlank()) {
+            _uiState.update { it.copy(webSyncError = "서버 주소를 입력해 주세요.") }
+            return
+        }
+        _uiState.update { it.copy(serverBaseUrl = cleanUrl, webSyncError = "방 생성 중... (무료 서버 슬립 시 최대 30초 소요)") }
+
+        viewModelScope.launch {
+            val res = webRoomSyncManager.createRoom(
+                baseUrl = cleanUrl,
+                hostName = hostName,
+                totalPlayers = totalPlayers,
+                teamCount = teamCount,
+                gameDurationMinutes = durationMin,
+                isRandomAssignment = isRandom
+            )
+            res.onSuccess { created ->
+                _uiState.update { state ->
+                    state.copy(
+                        isWebConnected = true,
+                        webSyncError = null,
+                        roomCode = created.code,
+                        settings = created.settings,
+                        players = created.players,
+                        teams = created.teams,
+                        elapsedTimeSeconds = created.elapsedTimeSeconds,
+                        isTimerRunning = created.isTimerRunning,
+                        eventLogs = created.eventLogs,
+                        gpsRoutes = created.gpsRoutes,
+                        watchWearerPlayerId = created.players.firstOrNull()?.id ?: "p_0"
+                    )
+                }
+                connectWebRoom(cleanUrl, created.code)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isWebConnected = false,
+                        webSyncError = err.message ?: "방 생성 실패"
+                    )
+                }
+            }
+        }
+    }
+
     fun connectWebRoom(baseUrl: String, code: String) {
         val cleanUrl = baseUrl.trim().trimEnd('/')
         val cleanCode = code.trim().uppercase()
