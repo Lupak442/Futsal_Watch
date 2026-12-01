@@ -62,6 +62,12 @@ private data class CreateRoomRequestDto(
     val isRandomAssignment: Boolean
 )
 
+@Serializable
+private data class AssignTeamRequestDto(
+    val playerId: String,
+    val targetTeamId: String
+)
+
 /**
  * Bridges Galaxy Watch (via Android Phone) <-> Render Web Server Room API.
  * Uses standard HttpURLConnection so no extra networking library is required.
@@ -156,6 +162,17 @@ class WebRoomSyncManager {
 
     suspend fun sendRequestSync(baseUrl: String, roomCode: String) {
         postJson("${baseUrl.trimEnd('/')}/api/rooms/${roomCode.uppercase()}/request-sync", "{}")
+    }
+
+    suspend fun sendAssignTeam(baseUrl: String, roomCode: String, playerId: String, targetTeamId: String) {
+        postJson(
+            "${baseUrl.trimEnd('/')}/api/rooms/${roomCode.uppercase()}/teams/assign",
+            json.encodeToString(AssignTeamRequestDto(playerId, targetTeamId))
+        )
+    }
+
+    suspend fun sendShuffleTeams(baseUrl: String, roomCode: String) {
+        postJson("${baseUrl.trimEnd('/')}/api/rooms/${roomCode.uppercase()}/teams/shuffle", "{}")
     }
 
     suspend fun sendTelemetry(

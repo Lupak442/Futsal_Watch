@@ -587,7 +587,7 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                             </div>
                           )}
 
-                          <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                          <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5 flex-wrap">
                             <span className="text-emerald-400 font-semibold">G {player.goals}</span>
                             <span className="text-sky-400 font-semibold">A {player.assists}</span>
                             <span className="text-rose-400 font-semibold">T {player.mistakes}</span>
@@ -595,6 +595,28 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                             <span className="text-slate-300">
                               🏃{(player.distanceMeters / 1000).toFixed(2)}km
                             </span>
+                            {room.teams.length > 1 && (
+                              <span className="inline-flex items-center gap-1 ml-1">
+                                {room.teams
+                                  .filter((t) => t.id !== player.teamId)
+                                  .map((targetTeam) => (
+                                    <button
+                                      key={targetTeam.id}
+                                      onClick={() =>
+                                        apiRequest('/teams/assign', 'POST', {
+                                          playerId: player.id,
+                                          targetTeamId: targetTeam.id,
+                                        })
+                                      }
+                                      className="px-1.5 py-0.5 rounded text-[10px] font-bold border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300"
+                                      style={{ borderColor: `${targetTeam.colorHex}88`, color: targetTeam.colorHex }}
+                                      title={`${targetTeam.name}(으)로 이동`}
+                                    >
+                                      →{targetTeam.name.slice(0, 2)}
+                                    </button>
+                                  ))}
+                              </span>
+                            )}
                           </div>
                         </div>
 

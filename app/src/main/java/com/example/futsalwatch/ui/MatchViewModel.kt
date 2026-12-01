@@ -351,6 +351,11 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
 
     fun generateTeams() {
         val currentState = _uiState.value
+        if (currentState.isWebConnected && currentState.roomCode.isNotBlank()) {
+            viewModelScope.launch {
+                webRoomSyncManager.sendShuffleTeams(currentState.serverBaseUrl, currentState.roomCode)
+            }
+        }
         val players = currentState.players
         val teamCount = currentState.settings.teamCount.coerceAtLeast(2)
         val colors = listOf("#10B981", "#3B82F6", "#F59E0B", "#EC4899", "#8B5CF6")
@@ -382,6 +387,12 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun manualAssignPlayerToTeam(playerId: String, targetTeamId: String) {
+        val cur = _uiState.value
+        if (cur.isWebConnected && cur.roomCode.isNotBlank()) {
+            viewModelScope.launch {
+                webRoomSyncManager.sendAssignTeam(cur.serverBaseUrl, cur.roomCode, playerId, targetTeamId)
+            }
+        }
         _uiState.update { state ->
             val updatedPlayers = state.players.map { p ->
                 if (p.id == playerId) p.copy(teamId = targetTeamId) else p
