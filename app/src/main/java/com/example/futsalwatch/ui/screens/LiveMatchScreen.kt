@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.futsalwatch.data.model.EventType
 import com.example.futsalwatch.data.model.MatchState
+import com.example.futsalwatch.data.model.Player
 import com.example.futsalwatch.ui.components.*
 
 @Composable
@@ -24,12 +25,72 @@ fun LiveMatchScreen(
     onPauseTimer: () -> Unit,
     onResetTimer: () -> Unit,
     onRequestWatchSync: () -> Unit,
-    onRecordEvent: (String, EventType) -> Unit,
+    onRecordEvent: (String, EventType, String?) -> Unit,
     onSimulateGps: () -> Unit,
     onBackToSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var pendingGoalScorer by remember { mutableStateOf<Player?>(null) }
+
+    // Linked Assist Picker Dialog when tapping G (Goal) on Phone
+    pendingGoalScorer?.let { scorer ->
+        val teammates = state.players.filter { it.teamId == scorer.teamId && it.id != scorer.id }
+        AlertDialog(
+            onDismissRequest = { pendingGoalScorer = null },
+            containerColor = Color(0xFF0F172A),
+            title = {
+                Text(
+                    text = "⚽ ${scorer.name} 골! 어시스트 누구?",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onRecordEvent(scorer.id, EventType.GOAL, null)
+                            pendingGoalScorer = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                    ) {
+                        Text("어시스트 없음 (단독골 확정!)", fontWeight = FontWeight.Bold)
+                    }
+                    if (teammates.isNotEmpty()) {
+                        Text("같은 팀 어시스트 선택:", fontSize = 12.sp, color = Color.Gray)
+                        teammates.chunked(2).forEach { rowMates ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowMates.forEach { mate ->
+                                    Button(
+                                        onClick = {
+                                            onRecordEvent(scorer.id, EventType.GOAL, mate.id)
+                                            pendingGoalScorer = null
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                                    ) {
+                                        Text("🅰️ ${mate.name}", fontSize = 12.sp, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingGoalScorer = null }) {
+                    Text("취소", color = Color.Gray)
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -100,7 +161,13 @@ fun LiveMatchScreen(
                     PlayerCard(
                         player = player,
                         team = team,
-                        onRecordEvent = onRecordEvent
+                        onRecordEvent = { pId, evType ->
+                            if (evType == EventType.GOAL) {
+                                pendingGoalScorer = player
+                            } else {
+                                onRecordEvent(pId, evType, null)
+                            }
+                        }
                     )
                 }
             }
@@ -124,7 +191,13 @@ fun LiveMatchScreen(
                         onStartTimer = onStartTimer,
                         onPauseTimer = onPauseTimer,
                         onResetTimer = onResetTimer,
-                        onRecordEvent = onRecordEvent,
+                        onRecordEvent = { pId, evType ->
+                            if (evType == EventType.GOAL) {
+                                pendingGoalScorer = state.players.find { it.id == pId }
+                            } else {
+                                onRecordEvent(pId, evType, null)
+                            }
+                        },
                         onSimulateGps = onSimulateGps
                     )
                 }
@@ -161,7 +234,9 @@ fun LiveMatchScreen(
                             val timeStr = "%02d:%02d".format(min, sec)
 
                             val iconStr = when (event.type) {
-                                EventType.GOAL -> "⚽ 골 (G)"
+                                EventType.GOAL -> if (!event.assistPlayerName.isNullOrBlank()) {
+                                    "⚽ 골 (🅰️ ${event.assistPlayerName})"
+                                } else "⚽ 단독골"
                                 EventType.ASSIST -> "🅰️ 어시 (A)"
                                 EventType.MISTAKE -> "⚠️ 실수 (T)"
                                 EventType.POST -> "🥅 골대 (P)"

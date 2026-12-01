@@ -3,6 +3,7 @@ package com.example.futsalwatch.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,17 +20,33 @@ import androidx.compose.ui.unit.sp
 import com.example.futsalwatch.data.model.EventType
 import com.example.futsalwatch.data.model.MatchEvent
 
+private val PLAYER_PALETTE = listOf(
+    Color(0xFFF59E0B), // Amber
+    Color(0xFF10B981), // Emerald
+    Color(0xFF38BDF8), // Sky
+    Color(0xFFF43F5E), // Rose
+    Color(0xFFA855F7), // Purple
+    Color(0xFFFB923C), // Orange
+    Color(0xFF2DD4BF), // Teal
+    Color(0xFFE879F9)  // Fuchsia
+)
+
+private data class PlayerLineSeries(
+    val id: String,
+    val name: String,
+    val values: List<Int>,
+    val total: Int,
+    val color: Color
+)
+
 @Composable
 fun MatchTimelineChartCard(
     events: List<MatchEvent>,
     durationMinutes: Int,
     modifier: Modifier = Modifier
 ) {
-    var cumulativeMode by remember { mutableStateOf(false) }
-    var showPost by remember { mutableStateOf(true) }
-    var showGoal by remember { mutableStateOf(true) }
-    var showAssist by remember { mutableStateOf(false) }
-    var showMistake by remember { mutableStateOf(false) }
+    var selectedStat by remember { mutableStateOf(EventType.POST) }
+    var cumulativeMode by remember { mutableStateOf(true) }
 
     val totalMin = durationMinutes.coerceAtLeast(5)
     val bucketSize = when {
@@ -39,49 +56,44 @@ fun MatchTimelineChartCard(
     }
     val bucketCount = (totalMin + bucketSize - 1) / bucketSize
 
-    val buckets = remember(events, totalMin, cumulativeMode) {
-        val raw = List(bucketCount) {
-            mutableMapOf(
-                EventType.GOAL to 0,
-                EventType.ASSIST to 0,
-                EventType.MISTAKE to 0,
-                EventType.POST to 0
-            )
+    val seriesList = remember(events, totalMin, selectedStat, cumulativeMode) {
+        val map = linkedMapOf<String, Pair<String, IntArray>>()
+        fun addHit(pId: String, pName: String, tsSec: Long) {
+            val min = (tsSec / 60).toInt()
+            val idx = (min / bucketSize).coerceIn(0, bucketCount - 1)
+            val entry = map.getOrPut(pId) { pName to IntArray(bucketCount) }
+            entry.second[idx] += 1
         }
         events.forEach { ev ->
-            val min = (ev.timestampSec / 60).toInt()
-            val idx = (min / bucketSize).coerceIn(0, bucketCount - 1)
-            raw[idx][ev.type] = (raw[idx][ev.type] ?: 0) + 1
-        }
-        if (cumulativeMode) {
-            val running = mutableMapOf(
-                EventType.GOAL to 0,
-                EventType.ASSIST to 0,
-                EventType.MISTAKE to 0,
-                EventType.POST to 0
-            )
-            raw.forEach { map ->
-                EventType.entries.forEach { t ->
-                    running[t] = (running[t] ?: 0) + (map[t] ?: 0)
-                    map[t] = running[t] ?: 0
+            if (selectedStat == EventType.ASSIST) {
+                if (ev.type == EventType.ASSIST) addHit(ev.playerId, ev.playerName, ev.timestampSec)
+                else if (ev.type == EventType.GOAL && !ev.assistPlayerId.isNullOrBlank() && !ev.assistPlayerName.isNullOrBlank()) {
+                    addHit(ev.assistPlayerId, ev.assistPlayerName, ev.timestampSec)
                 }
+            } else if (ev.type == selectedStat) {
+                addHit(ev.playerId, ev.playerName, ev.timestampSec)
             }
         }
-        raw
+        map.entries
+            .sortedByDescending { it.value.second.sum() }
+            .mapIndexed { idx, (pId, pair) ->
+                val raw = pair.second.toList()
+                val values = if (cumulativeMode) {
+                    var acc = 0
+                    raw.map { v -> acc += v; acc }
+                } else raw
+                PlayerLineSeries(
+                    id = pId,
+                    name = pair.first,
+                    values = values,
+                    total = raw.sum(),
+                    color = PLAYER_PALETTE[idx % PLAYER_PALETTE.size]
+                )
+            }
     }
 
-    val postCount = events.count { it.type == EventType.POST }
-
-    val activeSeries = buildList {
-        if (showPost) add(EventType.POST to Color(0xFFF59E0B))
-        if (showGoal) add(EventType.GOAL to Color(0xFF10B981))
-        if (showAssist) add(EventType.ASSIST to Color(0xFF38BDF8))
-        if (showMistake) add(EventType.MISTAKE to Color(0xFFF43F5E))
-    }
-
-    val maxVal = buckets.maxOfOrNull { b ->
-        activeSeries.maxOfOrNull { (t, _) -> b[t] ?: 0 } ?: 0
-    }?.coerceAtLeast(2) ?: 2
+    val maxVal = seriesList.maxOfOrNull { s -> s.values.maxOrNull() ?: 0 }?.coerceAtLeast(2) ?: 2
+    val totalCount = seriesList.sumOf { it.total }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -96,13 +108,13 @@ fun MatchTimelineChartCard(
             ) {
                 Column {
                     Text(
-                        text = "📈 시간대별 경기 흐름 (골대·득점)",
+                        text = "📈 선수별 시간대 꺾은선 그래프",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Text(
-                        text = "🥅 총 골대 강타: ${postCount}회",
+                        text = "총 ${totalCount}회 · 선수별 색상 비교",
                         fontSize = 11.sp,
                         color = Color(0xFFF59E0B),
                         fontWeight = FontWeight.Bold
@@ -121,26 +133,39 @@ fun MatchTimelineChartCard(
             Spacer(modifier = Modifier.height(6.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = showPost,
-                    onClick = { showPost = !showPost },
-                    label = { Text("P 골대", fontSize = 10.sp) }
-                )
-                FilterChip(
-                    selected = showGoal,
-                    onClick = { showGoal = !showGoal },
-                    label = { Text("G 골", fontSize = 10.sp) }
-                )
-                FilterChip(
-                    selected = showAssist,
-                    onClick = { showAssist = !showAssist },
-                    label = { Text("A 어시", fontSize = 10.sp) }
-                )
-                FilterChip(
-                    selected = showMistake,
-                    onClick = { showMistake = !showMistake },
-                    label = { Text("T 실수", fontSize = 10.sp) }
-                )
+                listOf(
+                    EventType.POST to "P 골대",
+                    EventType.GOAL to "G 골",
+                    EventType.ASSIST to "A 어시",
+                    EventType.MISTAKE to "T 실수"
+                ).forEach { (type, label) ->
+                    FilterChip(
+                        selected = selectedStat == type,
+                        onClick = { selectedStat = type },
+                        label = { Text(label, fontSize = 10.sp) }
+                    )
+                }
+            }
+
+            // Player color legend
+            if (seriesList.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    seriesList.take(4).forEach { s ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(s.color, CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("${s.name}(${s.total})", fontSize = 10.sp, color = Color.LightGray, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -150,7 +175,8 @@ fun MatchTimelineChartCard(
                     .fillMaxWidth()
                     .height(150.dp)
                     .background(Color(0xFF020617), RoundedCornerShape(12.dp))
-                    .padding(12.dp)
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
@@ -160,7 +186,6 @@ fun MatchTimelineChartCard(
                     val plotW = (w - padX * 2).coerceAtLeast(1f)
                     val plotH = (h - padY * 2).coerceAtLeast(1f)
 
-                    // Grid lines
                     listOf(0f, 0.5f, 1f).forEach { r ->
                         val y = padY + plotH * (1f - r)
                         drawLine(
@@ -171,21 +196,25 @@ fun MatchTimelineChartCard(
                         )
                     }
 
-                    activeSeries.forEach { (type, color) ->
+                    seriesList.forEachIndexed { sIdx, s ->
+                        val jitter = ((sIdx % 3) - 1) * 3f
                         val path = Path()
-                        buckets.forEachIndexed { idx, map ->
-                            val value = map[type] ?: 0
+                        s.values.forEachIndexed { idx, value ->
                             val x = if (bucketCount <= 1) padX + plotW / 2f else padX + (idx.toFloat() / (bucketCount - 1)) * plotW
-                            val y = padY + plotH * (1f - value.toFloat() / maxVal.toFloat())
+                            val y = padY + plotH * (1f - value.toFloat() / maxVal.toFloat()) + jitter
                             if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                            drawCircle(color = color, radius = if (value > 0) 7f else 4f, center = Offset(x, y))
+                            drawCircle(color = s.color, radius = if (value > 0) 7f else 3.5f, center = Offset(x, y))
                         }
                         drawPath(
                             path = path,
-                            color = color,
+                            color = s.color,
                             style = Stroke(width = 5f, cap = StrokeCap.Round)
                         )
                     }
+                }
+
+                if (seriesList.isEmpty()) {
+                    Text("아직 기록이 없습니다.", fontSize = 11.sp, color = Color.Gray)
                 }
             }
 

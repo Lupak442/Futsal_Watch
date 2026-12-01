@@ -70,8 +70,8 @@ fun MainNavigation() {
                     onPauseTimer = { viewModel.pauseMatchTimer() },
                     onResetTimer = { viewModel.resetMatchTimer() },
                     onRequestWatchSync = { viewModel.requestWatchSyncNow() },
-                    onRecordEvent = { playerId, eventType ->
-                        viewModel.recordEvent(playerId, eventType)
+                    onRecordEvent = { playerId, eventType, assistPlayerId ->
+                        viewModel.recordEvent(playerId, eventType, assistPlayerId)
                     },
                     onSimulateGps = { viewModel.simulateGpsMovement() },
                     onBackToSettings = { currentScreen = ScreenRoute.SETTINGS },
