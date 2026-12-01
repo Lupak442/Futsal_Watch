@@ -39,10 +39,20 @@ export interface MatchSettings {
 export interface MatchEvent {
   id: string;
   timestampSec: number;
+  quarter?: number;
   playerId: string;
   playerName: string;
   teamId: string;
   type: EventType;
+  assistPlayerId?: string | null;
+  assistPlayerName?: string | null;
+}
+
+export interface QuarterSummary {
+  quarter: number;
+  durationSec: number;
+  scores: { teamId: string; teamName: string; goals: number }[];
+  endedAt: number;
 }
 
 export interface GpsPoint {
@@ -69,6 +79,8 @@ export interface MatchRoom {
   elapsedTimeSeconds: number;
   isTimerRunning: boolean;
   matchEndedAlerted?: boolean;
+  isMatchFinished?: boolean;
+  quarterHistory?: QuarterSummary[];
   eventLogs: MatchEvent[];
   gpsRoutes: Record<string, PlayerRoute>;
   connectedWatchDevices: string[];

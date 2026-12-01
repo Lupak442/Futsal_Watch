@@ -18,7 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 sealed class WearableEvent {
-    data class EventRecorded(val playerId: String, val eventType: EventType) : WearableEvent()
+    data class EventRecorded(val playerId: String, val eventType: EventType, val assistPlayerId: String? = null) : WearableEvent()
     data object UndoRequested : WearableEvent()
     data class TimerToggled(val action: String) : WearableEvent()
     data class DistanceUpdated(val playerId: String, val distanceMeters: Double) : WearableEvent()
@@ -56,8 +56,9 @@ class WearableSyncManager(private val context: Context) : MessageClient.OnMessag
                     if (parts.size >= 2) {
                         val playerId = parts[0]
                         val eventType = EventType.valueOf(parts[1])
+                        val assistId = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
                         scope.launch {
-                            _events.emit(WearableEvent.EventRecorded(playerId, eventType))
+                            _events.emit(WearableEvent.EventRecorded(playerId, eventType, assistId))
                         }
                     }
                 }

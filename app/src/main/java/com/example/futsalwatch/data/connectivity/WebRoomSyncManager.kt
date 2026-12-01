@@ -44,7 +44,11 @@ private data class TelemetryRequestDto(
 )
 
 @Serializable
-private data class EventRequestDto(val playerId: String, val type: String)
+private data class EventRequestDto(
+    val playerId: String,
+    val type: String,
+    val assistPlayerId: String? = null
+)
 
 @Serializable
 private data class TimerRequestDto(val action: String)
@@ -133,10 +137,16 @@ class WebRoomSyncManager {
         )
     }
 
-    suspend fun sendEvent(baseUrl: String, roomCode: String, playerId: String, type: EventType) {
+    suspend fun sendEvent(
+        baseUrl: String,
+        roomCode: String,
+        playerId: String,
+        type: EventType,
+        assistPlayerId: String? = null
+    ) {
         postJson(
             "${baseUrl.trimEnd('/')}/api/rooms/${roomCode.uppercase()}/events",
-            json.encodeToString(EventRequestDto(playerId, type.name))
+            json.encodeToString(EventRequestDto(playerId, type.name, assistPlayerId))
         )
     }
 

@@ -10,6 +10,7 @@ import {
   createInitialRoom,
   generateRoomCode,
   joinPlayerToRoom,
+  recalculatePlayerStats,
 } from './roomModel.js';
 import { roomStore } from './store.js';
 import { parseWorkoutXml } from './gpxParser.js';
@@ -53,10 +54,9 @@ function syncRoomTimer(room) {
   room.elapsedTimeSeconds += deltaSec;
   room.timerStartedAt = now;
   const targetSec = (room.settings.gameDurationMinutes || 15) * 60;
+  // Golden-ball / extra-time mode: notify when target time is reached, but keep timer running!
   if (room.elapsedTimeSeconds >= targetSec && !room.matchEndedAlerted) {
     room.matchEndedAlerted = true;
-    room.isTimerRunning = false;
-    room.timerStartedAt = null;
     io.to(room.code).emit('match:ended', {
       code: room.code,
       elapsedTimeSeconds: room.elapsedTimeSeconds,
@@ -143,6 +143,29 @@ app.post('/api/rooms/:code/join', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// Rename any player (including default Korean placeholders)
+app.patch('/api/rooms/:code/players/:playerId', async (req, res) => {
+  const room = await roomStore.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
+  const player = room.players.find((p) => p.id === req.params.playerId);
+  const newName = String(req.body?.name || '').trim();
+  if (!player || !newName) {
+    return res.status(400).json({ error: '유효한 선수 이름를 입력해 주세요.' });
+  }
+  player.name = newName;
+  player.isAutoFilled = false;
+  // Keep event log display names in sync
+  room.eventLogs.forEach((ev) => {
+    if (ev.playerId === player.id) ev.playerName = newName;
+    if (ev.assistPlayerId === player.id) ev.assistPlayerName = newName;
+  });
+  if (room.gpsRoutes?.[player.id]) {
+    room.gpsRoutes[player.id].playerName = newName;
+  }
+  await broadcastRoom(room);
+  res.json({ player, room });
 });
 
 // Update room settings (duration, teamCount)
@@ -240,12 +263,66 @@ app.post('/api/rooms/:code/request-sync', async (req, res) => {
   res.json({ ok: true, syncRequestId: room.syncRequestId });
 });
 
-// Record Goal / Assist / Mistake / Post
+// End current quarter (unlimited quarters, keeps cumulative stats/GPS, resets quarter timer)
+app.post('/api/rooms/:code/quarter/next', async (req, res) => {
+  const room = await roomStore.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
+  syncRoomTimer(room);
+
+  const qNum = room.settings.currentQuarter || 1;
+  const quarterScores = room.teams.map((t) => ({
+    teamId: t.id,
+    teamName: t.name,
+    goals: room.eventLogs.filter((e) => e.type === 'GOAL' && e.teamId === t.id && (e.quarter || 1) === qNum).length,
+  }));
+
+  room.quarterHistory = room.quarterHistory || [];
+  room.quarterHistory.push({
+    quarter: qNum,
+    durationSec: room.elapsedTimeSeconds,
+    scores: quarterScores,
+    endedAt: Date.now(),
+  });
+
+  room.settings.currentQuarter = qNum + 1;
+  room.isTimerRunning = false;
+  room.timerStartedAt = null;
+  room.elapsedTimeSeconds = 0;
+  room.matchEndedAlerted = false;
+  room.syncRequestId = (room.syncRequestId || 0) + 1;
+
+  await broadcastRoom(room);
+  res.json(room);
+});
+
+// Finish today's entire match -> open Awards ceremony + request final watch sync
+app.post('/api/rooms/:code/finish', async (req, res) => {
+  const room = await roomStore.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
+  syncRoomTimer(room);
+  room.isTimerRunning = false;
+  room.timerStartedAt = null;
+  room.isMatchFinished = true;
+  room.syncRequestId = (room.syncRequestId || 0) + 1;
+  await broadcastRoom(room);
+  res.json(room);
+});
+
+// Reopen match if host wants to play one more quarter
+app.post('/api/rooms/:code/reopen', async (req, res) => {
+  const room = await roomStore.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
+  room.isMatchFinished = false;
+  await broadcastRoom(room);
+  res.json(room);
+});
+
+// Record Goal (with optional linked assistPlayerId) / Assist / Mistake / Post
 app.post('/api/rooms/:code/events', async (req, res) => {
   const room = await roomStore.getRoom(req.params.code);
   if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
 
-  const { playerId, type } = req.body || {};
+  const { playerId, type, assistPlayerId } = req.body || {};
   const player = room.players.find((p) => p.id === playerId);
   if (!player || !['GOAL', 'ASSIST', 'MISTAKE', 'POST'].includes(type)) {
     return res.status(400).json({ error: '유효하지 않은 선수 또는 이벤트입니다.' });
@@ -253,39 +330,84 @@ app.post('/api/rooms/:code/events', async (req, res) => {
 
   syncRoomTimer(room);
 
-  if (type === 'GOAL') player.goals += 1;
-  if (type === 'ASSIST') player.assists += 1;
-  if (type === 'MISTAKE') player.mistakes += 1;
-  if (type === 'POST') player.posts = (player.posts || 0) + 1;
+  const assistPlayer =
+    type === 'GOAL' && assistPlayerId && assistPlayerId !== player.id
+      ? room.players.find((p) => p.id === assistPlayerId)
+      : null;
 
   const eventObj = {
     id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     timestampSec: room.elapsedTimeSeconds,
+    quarter: room.settings.currentQuarter || 1,
     playerId: player.id,
     playerName: player.name,
     teamId: player.teamId || 'team_0',
     type,
+    assistPlayerId: assistPlayer?.id || null,
+    assistPlayerName: assistPlayer?.name || null,
   };
   room.eventLogs.unshift(eventObj);
+  recalculatePlayerStats(room);
 
   await broadcastRoom(room);
   res.json({ event: eventObj, room });
+});
+
+// Edit an existing event (fix wrong scorer / wrong assist / wrong event type)
+app.patch('/api/rooms/:code/events/:eventId', async (req, res) => {
+  const room = await roomStore.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
+
+  const ev = room.eventLogs.find((e) => e.id === req.params.eventId);
+  if (!ev) return res.status(404).json({ error: '기록을 찾을 수 없습니다.' });
+
+  const { playerId, type, assistPlayerId } = req.body || {};
+  if (playerId) {
+    const newPlayer = room.players.find((p) => p.id === playerId);
+    if (newPlayer) {
+      ev.playerId = newPlayer.id;
+      ev.playerName = newPlayer.name;
+      ev.teamId = newPlayer.teamId || 'team_0';
+    }
+  }
+  if (type && ['GOAL', 'ASSIST', 'MISTAKE', 'POST'].includes(type)) {
+    ev.type = type;
+  }
+  if (ev.type === 'GOAL') {
+    if (assistPlayerId === '' || assistPlayerId === null) {
+      ev.assistPlayerId = null;
+      ev.assistPlayerName = null;
+    } else if (assistPlayerId && assistPlayerId !== ev.playerId) {
+      const a = room.players.find((p) => p.id === assistPlayerId);
+      ev.assistPlayerId = a?.id || null;
+      ev.assistPlayerName = a?.name || null;
+    }
+  } else {
+    ev.assistPlayerId = null;
+    ev.assistPlayerName = null;
+  }
+
+  recalculatePlayerStats(room);
+  await broadcastRoom(room);
+  res.json({ event: ev, room });
+});
+
+// Delete a specific event from timeline
+app.delete('/api/rooms/:code/events/:eventId', async (req, res) => {
+  const room = await roomStore.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
+  room.eventLogs = room.eventLogs.filter((e) => e.id !== req.params.eventId);
+  recalculatePlayerStats(room);
+  await broadcastRoom(room);
+  res.json(room);
 });
 
 // Undo latest event
 app.post('/api/rooms/:code/events/undo', async (req, res) => {
   const room = await roomStore.getRoom(req.params.code);
   if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
-  const latest = room.eventLogs.shift();
-  if (latest) {
-    const player = room.players.find((p) => p.id === latest.playerId);
-    if (player) {
-      if (latest.type === 'GOAL') player.goals = Math.max(0, player.goals - 1);
-      if (latest.type === 'ASSIST') player.assists = Math.max(0, player.assists - 1);
-      if (latest.type === 'MISTAKE') player.mistakes = Math.max(0, player.mistakes - 1);
-      if (latest.type === 'POST') player.posts = Math.max(0, (player.posts || 0) - 1);
-    }
-  }
+  room.eventLogs.shift();
+  recalculatePlayerStats(room);
   await broadcastRoom(room);
   res.json(room);
 });

@@ -49,10 +49,13 @@ data class MatchSettings(
 data class MatchEvent(
     val id: String,
     val timestampSec: Long,
+    val quarter: Int = 1,
     val playerId: String,
     val playerName: String,
     val teamId: String,
-    val type: EventType
+    val type: EventType,
+    val assistPlayerId: String? = null,
+    val assistPlayerName: String? = null
 )
 
 @Serializable

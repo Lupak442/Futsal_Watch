@@ -65,6 +65,8 @@ export function createInitialRoom({
     isTimerRunning: false,
     timerStartedAt: null,
     matchEndedAlerted: false,
+    isMatchFinished: false,
+    quarterHistory: [],
     syncRequestId: 0,
     eventLogs: [],
     gpsRoutes: {},
@@ -153,4 +155,29 @@ export function joinPlayerToRoom(room, playerName) {
   room.settings.totalPlayers = room.players.length;
   room.updatedAt = Date.now();
   return newPlayer;
+}
+
+// Recompute every player's G/A/T/P totals cleanly from eventLogs (ensures 100% accuracy after edits/deletes)
+export function recalculatePlayerStats(room) {
+  const byId = new Map(room.players.map((p) => [p.id, p]));
+  room.players.forEach((p) => {
+    p.goals = 0;
+    p.assists = 0;
+    p.mistakes = 0;
+    p.posts = 0;
+  });
+
+  for (const ev of room.eventLogs || []) {
+    const p = byId.get(ev.playerId);
+    if (p) {
+      if (ev.type === 'GOAL') p.goals += 1;
+      if (ev.type === 'ASSIST') p.assists += 1;
+      if (ev.type === 'MISTAKE') p.mistakes += 1;
+      if (ev.type === 'POST') p.posts += 1;
+    }
+    if (ev.type === 'GOAL' && ev.assistPlayerId) {
+      const a = byId.get(ev.assistPlayerId);
+      if (a) a.assists += 1;
+    }
+  }
 }

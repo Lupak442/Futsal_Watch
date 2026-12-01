@@ -95,13 +95,13 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
                 teams = teams,
                 players = players,
                 onToggleTimer = { toggleTimerFromWatch() },
-                onSendEvent = { playerId, eventType ->
+                onSendEvent = { playerId, eventType, assistPlayerId ->
                     when (eventType) {
                         "GOAL" -> vibratePattern(longArrayOf(0, 60, 60, 80))
                         "POST" -> vibratePattern(longArrayOf(0, 120))
                         else -> vibratePattern(longArrayOf(0, 45))
                     }
-                    sendEventToPhone(playerId, eventType)
+                    sendEventToPhone(playerId, eventType, assistPlayerId)
                 },
                 onUndoEvent = {
                     vibratePattern(longArrayOf(0, 45))
@@ -195,8 +195,9 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         }
     }
 
-    private fun sendEventToPhone(playerId: String, eventType: String) {
-        sendSimpleMessage(MessageType.RECORD_EVENT, "$playerId:$eventType")
+    private fun sendEventToPhone(playerId: String, eventType: String, assistPlayerId: String? = null) {
+        val payload = if (!assistPlayerId.isNullOrBlank()) "$playerId:$eventType:$assistPlayerId" else "$playerId:$eventType"
+        sendSimpleMessage(MessageType.RECORD_EVENT, payload)
     }
 
     /**
@@ -249,14 +250,12 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
                         matchEndedBanner = false
                     }
 
-                    // Match duration reached -> strong vibration + auto batch flush!
+                    // Match duration reached -> strong vibration alert, keep tracking in golden-ball extra time!
                     val targetSec = gameDurationMinutes * 60
                     if (targetSec > 0 && elapsedTimeSeconds >= targetSec && !hasVibratedForEnd) {
                         hasVibratedForEnd = true
                         matchEndedBanner = true
                         vibrateMatchEnded()
-                        MatchTrackingService.stop(this)
-                        flushTrackingBatchToPhone()
                     }
 
                     val wasRunning = isTimerRunning
@@ -303,7 +302,7 @@ fun WearAppUI(
     teams: List<Team>,
     players: List<Player>,
     onToggleTimer: () -> Unit,
-    onSendEvent: (String, String) -> Unit,
+    onSendEvent: (String, String, String?) -> Unit,
     onUndoEvent: () -> Unit,
     onSyncNow: () -> Unit
 ) {
@@ -312,7 +311,7 @@ fun WearAppUI(
     val timeStr = "%02d:%02d".format(min, sec)
     val distKm = "%.2fkm".format(distanceMeters / 1000.0)
 
-    // 1 = Home & Team Select, 2 = Full-Screen Player Select, 3 = Full-Screen 2x2 G/A/T/P
+    // 1 = Home & Team Select, 2 = Full-Screen Player Select, 3 = Full-Screen 2x2 G/A/T/P, 4 = Linked Assist Select
     var step by remember { mutableIntStateOf(1) }
     var selectedTeam by remember { mutableStateOf<Team?>(null) }
     var selectedPlayer by remember { mutableStateOf<Player?>(null) }
@@ -530,7 +529,7 @@ fun WearAppUI(
 
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        // Row 1: G (Goal) & A (Assist)
+                        // Row 1: G (Goal -> goes to Step 4 Assist Picker!) & A (Assist)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             CircleStatButton(
                                 letter = "G",
@@ -538,12 +537,8 @@ fun WearAppUI(
                                 bgColor = Color(0xFF10B981)
                             ) {
                                 if (p != null) {
-                                    onSendEvent(p.id, "GOAL")
-                                    toastMsg = "⚽ ${p.name} G!"
+                                    step = 4
                                 }
-                                step = 1
-                                selectedTeam = null
-                                selectedPlayer = null
                             }
                             CircleStatButton(
                                 letter = "A",
@@ -551,7 +546,7 @@ fun WearAppUI(
                                 bgColor = Color(0xFF3B82F6)
                             ) {
                                 if (p != null) {
-                                    onSendEvent(p.id, "ASSIST")
+                                    onSendEvent(p.id, "ASSIST", null)
                                     toastMsg = "🅰️ ${p.name} A!"
                                 }
                                 step = 1
@@ -570,7 +565,7 @@ fun WearAppUI(
                                 bgColor = Color(0xFFEF4444)
                             ) {
                                 if (p != null) {
-                                    onSendEvent(p.id, "MISTAKE")
+                                    onSendEvent(p.id, "MISTAKE", null)
                                     toastMsg = "⚠️ ${p.name} T!"
                                 }
                                 step = 1
@@ -583,13 +578,67 @@ fun WearAppUI(
                                 bgColor = Color(0xFFF59E0B)
                             ) {
                                 if (p != null) {
-                                    onSendEvent(p.id, "POST")
+                                    onSendEvent(p.id, "POST", null)
                                     toastMsg = "🥅 ${p.name} P!"
                                 }
                                 step = 1
                                 selectedTeam = null
                                 selectedPlayer = null
                             }
+                        }
+                    }
+                }
+
+                4 -> {
+                    // --- STEP 4: FULL-SCREEN LINKED ASSIST PICKER FOR GOAL ---
+                    val scorer = selectedPlayer
+                    val teammates = players.filter { it.teamId == scorer?.teamId && it.id != scorer?.id }
+
+                    ScalingLazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        item {
+                            CompactChip(
+                                onClick = { step = 3 },
+                                colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF475569)),
+                                label = { Text("◀ ${scorer?.name ?: "골"} 어시 누구?", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+                            )
+                        }
+                        item {
+                            Chip(
+                                onClick = {
+                                    if (scorer != null) {
+                                        onSendEvent(scorer.id, "GOAL", null)
+                                        toastMsg = "⚽ ${scorer.name} 단독골!"
+                                    }
+                                    step = 1
+                                    selectedTeam = null
+                                    selectedPlayer = null
+                                },
+                                colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF10B981)),
+                                label = { Text("어시 없음 (단독골)", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color.Black) },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                            )
+                        }
+                        items(teammates.size) { idx ->
+                            val mate = teammates[idx]
+                            Chip(
+                                onClick = {
+                                    if (scorer != null) {
+                                        onSendEvent(scorer.id, "GOAL", mate.id)
+                                        toastMsg = "⚽${scorer.name} (🅰️${mate.name})"
+                                    }
+                                    step = 1
+                                    selectedTeam = null
+                                    selectedPlayer = null
+                                },
+                                colors = ChipDefaults.chipColors(backgroundColor = Color(0xFF1E293B)),
+                                label = { Text("🅰️ ${mate.name}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                            )
                         }
                     }
                 }

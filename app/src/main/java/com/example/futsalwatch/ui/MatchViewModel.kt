@@ -227,7 +227,7 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
                 val state = _uiState.value
                 when (event) {
                     is WearableEvent.EventRecorded -> {
-                        recordEvent(event.playerId, event.eventType)
+                        recordEvent(event.playerId, event.eventType, event.assistPlayerId)
                     }
                     is WearableEvent.UndoRequested -> {
                         undoLastEvent()
@@ -462,34 +462,46 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Event & Stat Logging ---
 
-    fun recordEvent(playerId: String, type: EventType) {
+    fun recordEvent(playerId: String, type: EventType, assistPlayerId: String? = null) {
         val state = _uiState.value
         if (state.isWebConnected && state.roomCode.isNotBlank()) {
             viewModelScope.launch {
-                webRoomSyncManager.sendEvent(state.serverBaseUrl, state.roomCode, playerId, type)
+                webRoomSyncManager.sendEvent(state.serverBaseUrl, state.roomCode, playerId, type, assistPlayerId)
             }
         }
 
         val player = state.players.find { it.id == playerId } ?: return
+        val assistPlayer = if (type == EventType.GOAL && !assistPlayerId.isNullOrBlank() && assistPlayerId != playerId) {
+            state.players.find { it.id == assistPlayerId }
+        } else null
+
         val event = MatchEvent(
             id = UUID.randomUUID().toString(),
             timestampSec = state.elapsedTimeSeconds.toLong(),
+            quarter = state.settings.currentQuarter,
             playerId = player.id,
             playerName = player.name,
             teamId = player.teamId ?: "team_0",
-            type = type
+            type = type,
+            assistPlayerId = assistPlayer?.id,
+            assistPlayerName = assistPlayer?.name
         )
 
         _uiState.update { cur ->
             val updatedPlayers = cur.players.map { p ->
+                var updated = p
                 if (p.id == playerId) {
-                    when (type) {
-                        EventType.GOAL -> p.copy(goals = p.goals + 1)
-                        EventType.ASSIST -> p.copy(assists = p.assists + 1)
-                        EventType.MISTAKE -> p.copy(mistakes = p.mistakes + 1)
-                        EventType.POST -> p.copy(posts = p.posts + 1)
+                    updated = when (type) {
+                        EventType.GOAL -> updated.copy(goals = updated.goals + 1)
+                        EventType.ASSIST -> updated.copy(assists = updated.assists + 1)
+                        EventType.MISTAKE -> updated.copy(mistakes = updated.mistakes + 1)
+                        EventType.POST -> updated.copy(posts = updated.posts + 1)
                     }
-                } else p
+                }
+                if (assistPlayer != null && p.id == assistPlayer.id) {
+                    updated = updated.copy(assists = updated.assists + 1)
+                }
+                updated
             }
             cur.copy(
                 players = updatedPlayers,
@@ -508,14 +520,19 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
         val latest = state.eventLogs.firstOrNull() ?: return
         _uiState.update { cur ->
             val updatedPlayers = cur.players.map { p ->
+                var updated = p
                 if (p.id == latest.playerId) {
-                    when (latest.type) {
-                        EventType.GOAL -> p.copy(goals = (p.goals - 1).coerceAtLeast(0))
-                        EventType.ASSIST -> p.copy(assists = (p.assists - 1).coerceAtLeast(0))
-                        EventType.MISTAKE -> p.copy(mistakes = (p.mistakes - 1).coerceAtLeast(0))
-                        EventType.POST -> p.copy(posts = (p.posts - 1).coerceAtLeast(0))
+                    updated = when (latest.type) {
+                        EventType.GOAL -> updated.copy(goals = (updated.goals - 1).coerceAtLeast(0))
+                        EventType.ASSIST -> updated.copy(assists = (updated.assists - 1).coerceAtLeast(0))
+                        EventType.MISTAKE -> updated.copy(mistakes = (updated.mistakes - 1).coerceAtLeast(0))
+                        EventType.POST -> updated.copy(posts = (updated.posts - 1).coerceAtLeast(0))
                     }
-                } else p
+                }
+                if (!latest.assistPlayerId.isNullOrBlank() && p.id == latest.assistPlayerId) {
+                    updated = updated.copy(assists = (updated.assists - 1).coerceAtLeast(0))
+                }
+                updated
             }
             cur.copy(
                 players = updatedPlayers,
