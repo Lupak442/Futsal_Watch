@@ -69,62 +69,81 @@ fun PlayerCard(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "⚽ ${player.goals}골",
+                        text = "G ${player.goals}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF34D399)
-                    )
-                    Text(
-                        text = "🅰️ ${player.assists}어시",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF60A5FA)
-                    )
-                    Text(
-                        text = "⚠️ ${player.mistakes}실수",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFF87171)
-                    )
-                    Text(
-                        text = "🏃 $distanceKm",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFBBF24),
+                        color = Color(0xFF34D399),
                         fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "A ${player.assists}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF60A5FA),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "T ${player.mistakes}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFF87171),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "P ${player.posts}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFF59E0B),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "🏃$distanceKm",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFBBF24)
                     )
                 }
             }
 
-            // Fast record buttons
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Fast record circular G / A / T / P buttons
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 IconButton(
                     onClick = { onRecordEvent(player.id, EventType.GOAL) },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF10B981)) {
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = Color(0xFF10B981)) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            Text("⚽", fontSize = 14.sp)
+                            Text("G", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
                         }
                     }
                 }
 
                 IconButton(
                     onClick = { onRecordEvent(player.id, EventType.ASSIST) },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF3B82F6)) {
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = Color(0xFF3B82F6)) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            Text("🅰️", fontSize = 14.sp)
+                            Text("A", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
                         }
                     }
                 }
 
                 IconButton(
                     onClick = { onRecordEvent(player.id, EventType.MISTAKE) },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFEF4444)) {
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = Color(0xFFEF4444)) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            Text("⚠️", fontSize = 14.sp)
+                            Text("T", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = { onRecordEvent(player.id, EventType.POST) },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = Color(0xFFF59E0B)) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Text("P", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
                         }
                     }
                 }

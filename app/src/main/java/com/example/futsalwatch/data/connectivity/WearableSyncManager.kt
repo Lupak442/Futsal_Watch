@@ -113,6 +113,21 @@ class WearableSyncManager(private val context: Context) : MessageClient.OnMessag
         }
     }
 
+    fun requestWatchSync() {
+        scope.launch {
+            try {
+                val nodes: List<Node> = Wearable.getNodeClient(context).connectedNodes.await()
+                val message = json.encodeToString(WearableMessage(MessageType.REQUEST_SYNC, ""))
+                val bytes = message.toByteArray(Charsets.UTF_8)
+                for (node in nodes) {
+                    Wearable.getMessageClient(context).sendMessage(node.id, "/futsal_sync", bytes).await()
+                }
+            } catch (e: Exception) {
+                Log.e("WearableSyncManager", "Failed to request watch sync", e)
+            }
+        }
+    }
+
     fun broadcastMatchState(stateJson: String) {
         scope.launch {
             try {

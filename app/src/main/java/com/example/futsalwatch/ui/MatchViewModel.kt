@@ -137,6 +137,7 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
                             teams = remote.teams,
                             elapsedTimeSeconds = remote.elapsedTimeSeconds,
                             isTimerRunning = remote.isTimerRunning,
+                            syncRequestId = remote.syncRequestId,
                             eventLogs = remote.eventLogs,
                             gpsRoutes = remote.gpsRoutes,
                             watchWearerPlayerId = resolvedWearer
@@ -164,6 +165,16 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
                 roomCode = "",
                 webSyncError = null
             )
+        }
+    }
+
+    fun requestWatchSyncNow() {
+        wearableSyncManager.requestWatchSync()
+        val state = _uiState.value
+        if (state.isWebConnected && state.roomCode.isNotBlank()) {
+            viewModelScope.launch {
+                webRoomSyncManager.sendRequestSync(state.serverBaseUrl, state.roomCode)
+            }
         }
     }
 
@@ -197,7 +208,8 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
                         elapsedTimeSeconds = state.elapsedTimeSeconds,
                         isTimerRunning = state.isTimerRunning,
                         watchWearerPlayerId = state.watchWearerPlayerId,
-                        roomCode = state.roomCode
+                        roomCode = state.roomCode,
+                        syncRequestId = state.syncRequestId
                     )
                     val stateJson = json.encodeToString(payload)
                     if (stateJson != lastSentJson) {
@@ -437,6 +449,7 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
                         goals = 0,
                         assists = 0,
                         mistakes = 0,
+                        posts = 0,
                         distanceMeters = 0.0,
                         currentHeartRate = 0,
                         avgHeartRate = 0,
@@ -474,6 +487,7 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
                         EventType.GOAL -> p.copy(goals = p.goals + 1)
                         EventType.ASSIST -> p.copy(assists = p.assists + 1)
                         EventType.MISTAKE -> p.copy(mistakes = p.mistakes + 1)
+                        EventType.POST -> p.copy(posts = p.posts + 1)
                     }
                 } else p
             }
@@ -499,6 +513,7 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
                         EventType.GOAL -> p.copy(goals = (p.goals - 1).coerceAtLeast(0))
                         EventType.ASSIST -> p.copy(assists = (p.assists - 1).coerceAtLeast(0))
                         EventType.MISTAKE -> p.copy(mistakes = (p.mistakes - 1).coerceAtLeast(0))
+                        EventType.POST -> p.copy(posts = (p.posts - 1).coerceAtLeast(0))
                     }
                 } else p
             }

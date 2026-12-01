@@ -69,6 +69,7 @@ fun MainNavigation() {
                     onStartTimer = { viewModel.startMatchTimer() },
                     onPauseTimer = { viewModel.pauseMatchTimer() },
                     onResetTimer = { viewModel.resetMatchTimer() },
+                    onRequestWatchSync = { viewModel.requestWatchSyncNow() },
                     onRecordEvent = { playerId, eventType ->
                         viewModel.recordEvent(playerId, eventType)
                     },

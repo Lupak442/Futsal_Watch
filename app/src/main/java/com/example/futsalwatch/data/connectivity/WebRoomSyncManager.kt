@@ -25,6 +25,7 @@ data class RemoteRoomDto(
     val teams: List<Team> = emptyList(),
     val elapsedTimeSeconds: Int = 0,
     val isTimerRunning: Boolean = false,
+    val syncRequestId: Int = 0,
     val eventLogs: List<MatchEvent> = emptyList(),
     val gpsRoutes: Map<String, PlayerRoute> = emptyMap()
 )
@@ -141,6 +142,10 @@ class WebRoomSyncManager {
 
     suspend fun sendUndo(baseUrl: String, roomCode: String) {
         postJson("${baseUrl.trimEnd('/')}/api/rooms/${roomCode.uppercase()}/events/undo", "{}")
+    }
+
+    suspend fun sendRequestSync(baseUrl: String, roomCode: String) {
+        postJson("${baseUrl.trimEnd('/')}/api/rooms/${roomCode.uppercase()}/request-sync", "{}")
     }
 
     suspend fun sendTelemetry(

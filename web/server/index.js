@@ -218,6 +218,7 @@ app.post('/api/rooms/:code/timer', async (req, res) => {
       p.goals = 0;
       p.assists = 0;
       p.mistakes = 0;
+      p.posts = 0;
       p.distanceMeters = 0;
       p.currentHeartRate = 0;
       p.avgHeartRate = 0;
@@ -230,14 +231,23 @@ app.post('/api/rooms/:code/timer', async (req, res) => {
   res.json(room);
 });
 
-// Record Goal / Assist / Mistake
+// Host requests on-demand telemetry + GPS sync from connected watches
+app.post('/api/rooms/:code/request-sync', async (req, res) => {
+  const room = await roomStore.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
+  room.syncRequestId = (room.syncRequestId || 0) + 1;
+  await broadcastRoom(room);
+  res.json({ ok: true, syncRequestId: room.syncRequestId });
+});
+
+// Record Goal / Assist / Mistake / Post
 app.post('/api/rooms/:code/events', async (req, res) => {
   const room = await roomStore.getRoom(req.params.code);
   if (!room) return res.status(404).json({ error: '존재하지 않는 경기 방입니다.' });
 
   const { playerId, type } = req.body || {};
   const player = room.players.find((p) => p.id === playerId);
-  if (!player || !['GOAL', 'ASSIST', 'MISTAKE'].includes(type)) {
+  if (!player || !['GOAL', 'ASSIST', 'MISTAKE', 'POST'].includes(type)) {
     return res.status(400).json({ error: '유효하지 않은 선수 또는 이벤트입니다.' });
   }
 
@@ -246,6 +256,7 @@ app.post('/api/rooms/:code/events', async (req, res) => {
   if (type === 'GOAL') player.goals += 1;
   if (type === 'ASSIST') player.assists += 1;
   if (type === 'MISTAKE') player.mistakes += 1;
+  if (type === 'POST') player.posts = (player.posts || 0) + 1;
 
   const eventObj = {
     id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -272,6 +283,7 @@ app.post('/api/rooms/:code/events/undo', async (req, res) => {
       if (latest.type === 'GOAL') player.goals = Math.max(0, player.goals - 1);
       if (latest.type === 'ASSIST') player.assists = Math.max(0, player.assists - 1);
       if (latest.type === 'MISTAKE') player.mistakes = Math.max(0, player.mistakes - 1);
+      if (latest.type === 'POST') player.posts = Math.max(0, (player.posts || 0) - 1);
     }
   }
   await broadcastRoom(room);

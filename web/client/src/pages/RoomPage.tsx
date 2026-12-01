@@ -3,11 +3,13 @@ import { io, Socket } from 'socket.io-client';
 import { EventType, MatchRoom } from '../types';
 import { PitchHeatmap } from '../components/PitchHeatmap';
 import { WatchSyncPanel } from '../components/WatchSyncPanel';
+import { MatchTimelineChart } from '../components/MatchTimelineChart';
 import {
   Check,
   Heart,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Share2,
   Shuffle,
@@ -261,6 +263,23 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
             </div>
           </div>
 
+          {/* Host On-Demand Watch Sync Button */}
+          <div className="flex items-center justify-between rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2">
+            <span className="text-[11px] text-slate-400">
+              경기 종료 시 자동 전송 · 필요 시 지금 바로 가져오기
+            </span>
+            <button
+              onClick={async () => {
+                await postAction('/request-sync');
+                setJoinedBanner('📡 연결된 워치에 뛴 거리·심박·히트맵 전송을 요청했습니다!');
+                setTimeout(() => setJoinedBanner(null), 3000);
+              }}
+              className="flex items-center gap-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 px-2.5 py-1 text-[11px] font-bold text-sky-300 shrink-0"
+            >
+              <Radio className="w-3 h-3" /> 워치 기록 가져오기
+            </button>
+          </div>
+
           {/* Scoreboard */}
           <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-800/80">
             {room.teams.map((team) => {
@@ -361,33 +380,52 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                             )}
                           </div>
                           <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
-                            <span className="text-emerald-400 font-semibold">⚽ {player.goals}</span>
-                            <span className="text-sky-400 font-semibold">🅰️ {player.assists}</span>
-                            <span className="text-amber-400">
+                            <span className="text-emerald-400 font-semibold">G {player.goals}</span>
+                            <span className="text-sky-400 font-semibold">A {player.assists}</span>
+                            <span className="text-rose-400 font-semibold">T {player.mistakes}</span>
+                            <span className="text-amber-400 font-semibold">P {player.posts || 0}</span>
+                            <span className="text-slate-300">
                               🏃 {(player.distanceMeters / 1000).toFixed(2)}km
                             </span>
-                            {player.avgHeartRate > 0 && (
-                              <span className="text-rose-400">❤️ {player.avgHeartRate}</span>
-                            )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             onClick={() =>
                               postAction('/events', { playerId: player.id, type: 'GOAL' as EventType })
                             }
-                            className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs px-2.5 py-1.5"
+                            className="w-7 h-7 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs"
+                            title="골 (G)"
                           >
-                            ⚽ 골
+                            G
                           </button>
                           <button
                             onClick={() =>
                               postAction('/events', { playerId: player.id, type: 'ASSIST' as EventType })
                             }
-                            className="rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs px-2.5 py-1.5"
+                            className="w-7 h-7 rounded-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs"
+                            title="어시스트 (A)"
                           >
-                            🅰️ 어시
+                            A
+                          </button>
+                          <button
+                            onClick={() =>
+                              postAction('/events', { playerId: player.id, type: 'MISTAKE' as EventType })
+                            }
+                            className="w-7 h-7 rounded-full bg-rose-500 hover:bg-rose-400 text-white font-black text-xs"
+                            title="실수 (T)"
+                          >
+                            T
+                          </button>
+                          <button
+                            onClick={() =>
+                              postAction('/events', { playerId: player.id, type: 'POST' as EventType })
+                            }
+                            className="w-7 h-7 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs"
+                            title="골대 (P)"
+                          >
+                            P
                           </button>
                         </div>
                       </div>
@@ -431,10 +469,18 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                               ? 'text-emerald-400'
                               : ev.type === 'ASSIST'
                                 ? 'text-sky-400'
-                                : 'text-rose-400'
+                                : ev.type === 'POST'
+                                  ? 'text-amber-400'
+                                  : 'text-rose-400'
                           }
                         >
-                          {ev.type === 'GOAL' ? '⚽ GOAL!' : ev.type === 'ASSIST' ? '🅰️ ASSIST' : '⚠️ 실수'}
+                          {ev.type === 'GOAL'
+                            ? '⚽ 골 (G)'
+                            : ev.type === 'ASSIST'
+                              ? '🅰️ 어시 (A)'
+                              : ev.type === 'POST'
+                                ? '🥅 골대 (P)'
+                                : '⚠️ 실수 (T)'}
                         </span>
                       </span>
                     </div>
@@ -442,6 +488,12 @@ export const RoomPage: React.FC<RoomPageProps> = ({ roomCode, onGoHome }) => {
                 </div>
               )}
             </div>
+
+            {/* Time-bucketed Line Chart (Goals / Posts / Assists / Mistakes) */}
+            <MatchTimelineChart
+              events={room.eventLogs}
+              durationMinutes={room.settings.gameDurationMinutes}
+            />
           </div>
         )}
 

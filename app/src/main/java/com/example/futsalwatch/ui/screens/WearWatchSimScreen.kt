@@ -339,45 +339,61 @@ fun WearWatchSimScreen(
 
                         Spacer(modifier = Modifier.height(4.dp))
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Button(
-                                onClick = {
-                                    if (p != null) onRecordEvent(p.id, EventType.GOAL)
-                                    // Return to Step 1
-                                    step = 1
-                                    selectedTeam = null
-                                    selectedPlayer = null
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("⚽골", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (p != null) onRecordEvent(p.id, EventType.GOAL)
+                                        step = 1; selectedTeam = null; selectedPlayer = null
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Text("G", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                }
+                                Button(
+                                    onClick = {
+                                        if (p != null) onRecordEvent(p.id, EventType.ASSIST)
+                                        step = 1; selectedTeam = null; selectedPlayer = null
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6)),
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Text("A", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                }
                             }
-                            Button(
-                                onClick = {
-                                    if (p != null) onRecordEvent(p.id, EventType.ASSIST)
-                                    // Return to Step 1
-                                    step = 1
-                                    selectedTeam = null
-                                    selectedPlayer = null
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6)),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("🅰️어시", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Button(
-                                onClick = {
-                                    if (p != null) onRecordEvent(p.id, EventType.MISTAKE)
-                                    // Return to Step 1
-                                    step = 1
-                                    selectedTeam = null
-                                    selectedPlayer = null
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("⚠️실수", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (p != null) onRecordEvent(p.id, EventType.MISTAKE)
+                                        step = 1; selectedTeam = null; selectedPlayer = null
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Text("T", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                }
+                                Button(
+                                    onClick = {
+                                        if (p != null) onRecordEvent(p.id, EventType.POST)
+                                        step = 1; selectedTeam = null; selectedPlayer = null
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Text("P", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                }
                             }
                         }
                     }

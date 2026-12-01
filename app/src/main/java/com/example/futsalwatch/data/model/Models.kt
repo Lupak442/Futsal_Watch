@@ -4,9 +4,10 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class EventType {
-    GOAL,      // ⚽ 골
-    ASSIST,    // 🅰️ 어시스트
-    MISTAKE    // ⚠️ 실수 (턴오버 / 실책)
+    GOAL,      // ⚽ 골 (G)
+    ASSIST,    // 🅰️ 어시스트 (A)
+    MISTAKE,   // ⚠️ 실수 (T)
+    POST       // 🥅 골대 (P)
 }
 
 @Serializable
@@ -17,6 +18,7 @@ data class Player(
     val goals: Int = 0,
     val assists: Int = 0,
     val mistakes: Int = 0,
+    val posts: Int = 0,
     val distanceMeters: Double = 0.0,
     val currentHeartRate: Int = 0,
     val avgHeartRate: Int = 0,
@@ -75,6 +77,7 @@ enum class MessageType {
     RECORD_EVENT,
     UNDO_EVENT,
     TIMER_TOGGLE,
+    REQUEST_SYNC,
     UPDATE_DISTANCE,
     UPDATE_TELEMETRY,
     UPDATE_GPS_PATH,
@@ -106,7 +109,8 @@ data class WatchSyncPayload(
     val elapsedTimeSeconds: Int = 0,
     val isTimerRunning: Boolean = false,
     val watchWearerPlayerId: String = "p_0",
-    val roomCode: String = ""
+    val roomCode: String = "",
+    val syncRequestId: Int = 0
 )
 
 @Serializable
@@ -124,5 +128,6 @@ data class MatchState(
     val roomCode: String = "",
     val serverBaseUrl: String = "https://futsal-watch.onrender.com",
     val isWebConnected: Boolean = false,
-    val webSyncError: String? = null
+    val webSyncError: String? = null,
+    val syncRequestId: Int = 0
 )

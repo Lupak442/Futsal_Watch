@@ -1,4 +1,4 @@
-export type EventType = 'GOAL' | 'ASSIST' | 'MISTAKE';
+export type EventType = 'GOAL' | 'ASSIST' | 'MISTAKE' | 'POST';
 
 export type WatchSource = 'WEAR_OS' | 'APPLE_STRAVA' | 'APPLE_SHORTCUT' | 'APPLE_GPX' | null;
 
@@ -11,6 +11,7 @@ export interface Player {
   goals: number;
   assists: number;
   mistakes: number;
+  posts?: number;
   distanceMeters: number;
   currentHeartRate: number;
   avgHeartRate: number;

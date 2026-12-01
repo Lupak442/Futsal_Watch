@@ -8,6 +8,7 @@ enum class MessageType {
     RECORD_EVENT,
     UNDO_EVENT,
     TIMER_TOGGLE,
+    REQUEST_SYNC,
     UPDATE_DISTANCE,
     UPDATE_TELEMETRY,
     UPDATE_GPS_PATH,
@@ -38,6 +39,7 @@ data class Player(
     val goals: Int = 0,
     val assists: Int = 0,
     val mistakes: Int = 0,
+    val posts: Int = 0,
     val distanceMeters: Double = 0.0,
     val currentHeartRate: Int = 0,
     val avgHeartRate: Int = 0,
@@ -78,5 +80,6 @@ data class MatchState(
     val elapsedTimeSeconds: Int = 0,
     val isTimerRunning: Boolean = false,
     val watchWearerPlayerId: String = "p_0",
-    val roomCode: String = ""
+    val roomCode: String = "",
+    val syncRequestId: Int = 0
 )

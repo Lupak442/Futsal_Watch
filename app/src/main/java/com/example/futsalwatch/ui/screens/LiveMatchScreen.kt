@@ -23,6 +23,7 @@ fun LiveMatchScreen(
     onStartTimer: () -> Unit,
     onPauseTimer: () -> Unit,
     onResetTimer: () -> Unit,
+    onRequestWatchSync: () -> Unit,
     onRecordEvent: (String, EventType) -> Unit,
     onSimulateGps: () -> Unit,
     onBackToSettings: () -> Unit,
@@ -46,9 +47,18 @@ fun LiveMatchScreen(
             )
         }
 
-        // 2. Scoreboard
+        // 2. Scoreboard + On-demand Watch Sync Button
         item {
             ScoreboardCard(state = state)
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = onRequestWatchSync,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+            ) {
+                Text("📡 연결된 워치에서 뛴 거리·심박·히트맵 지금 가져오기", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
         }
 
         // 3. Tab Navigation Bar
@@ -151,14 +161,16 @@ fun LiveMatchScreen(
                             val timeStr = "%02d:%02d".format(min, sec)
 
                             val iconStr = when (event.type) {
-                                EventType.GOAL -> "⚽ GOAL!"
-                                EventType.ASSIST -> "🅰️ ASSIST"
-                                EventType.MISTAKE -> "⚠️ 실수"
+                                EventType.GOAL -> "⚽ 골 (G)"
+                                EventType.ASSIST -> "🅰️ 어시 (A)"
+                                EventType.MISTAKE -> "⚠️ 실수 (T)"
+                                EventType.POST -> "🥅 골대 (P)"
                             }
                             val eventColor = when (event.type) {
                                 EventType.GOAL -> Color(0xFF34D399)
                                 EventType.ASSIST -> Color(0xFF60A5FA)
                                 EventType.MISTAKE -> Color(0xFFF87171)
+                                EventType.POST -> Color(0xFFF59E0B)
                             }
 
                             Row(
@@ -175,6 +187,14 @@ fun LiveMatchScreen(
                     }
                 }
             }
+        }
+
+        // 5. Time-bucketed Line Chart (Posts / Goals / Assists / Mistakes)
+        item {
+            MatchTimelineChartCard(
+                events = state.eventLogs,
+                durationMinutes = state.settings.gameDurationMinutes
+            )
         }
 
         item {
